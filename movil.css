@@ -1,0 +1,41 @@
+/* Vista celular (v0.7): el escenario ocupa toda la pantalla, en vertical. Solo aplica con body.vista-movil. */
+.vm-capa { display:none; }
+body.vista-movil { overflow:hidden; }
+body.vista-movil .escenario { position:fixed; inset:0; z-index:50; margin:0 !important; border-radius:0; aspect-ratio:auto !important; min-height:0; background:#000;
+  display:flex; align-items:center; justify-content:center; padding:calc(52px + env(safe-area-inset-top)) 0 calc(150px + env(safe-area-inset-bottom)); }
+body.vista-movil #lienzo { width:auto !important; height:auto !important; max-width:100vw; max-height:100%; touch-action:none; }
+body.vista-movil .vm-capa { display:block; position:absolute; inset:0; pointer-events:none; color:#e2e8f0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+.vm-capa > * { pointer-events:auto; }
+.vm-sup { position:absolute; top:0; left:0; right:0; display:flex; align-items:center; gap:8px; padding:calc(8px + env(safe-area-inset-top)) 10px 8px;
+  background:linear-gradient(#020617f2,#02061799); }
+.vm-titulo { font-size:15px; white-space:nowrap; } .vm-titulo small { color:#facc15; font-weight:700; }
+.vm-chip { flex:1; min-width:0; min-height:36px !important; padding:6px 10px !important; font-size:12px !important; border-radius:999px !important; background:#422006 !important; color:#fde68a !important; border-color:#92400e !important;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left !important; }
+.vm-calibrada .vm-chip { background:#083344 !important; color:#a5f3fc !important; border-color:#0e7490 !important; }
+.vm-x { min-height:36px !important; width:40px; padding:0 !important; border-radius:999px !important; }
+.vm-aviso { position:absolute; top:calc(58px + env(safe-area-inset-top)); left:10px; right:10px; background:#facc15; color:#111; font-weight:700; font-size:14px;
+  border-radius:12px; padding:10px 12px; text-align:center; box-shadow:0 6px 20px #0008; }
+.vm-inf { position:absolute; left:0; right:0; bottom:0; padding:6px 8px calc(8px + env(safe-area-inset-bottom)); background:linear-gradient(#02061799,#020617f2); }
+.vm-estado { font-size:11px; color:#94a3b8; min-height:15px; margin:0 2px 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.vm-botones { display:grid; grid-template-columns:repeat(7,1fr); gap:5px; }
+.vm-botones > button, .vm-botones > .boton { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:6px 0 !important; min-height:52px !important;
+  font-size:20px !important; border-radius:12px !important; background:#0f172acc !important; }
+.vm-botones small { font-size:10px; color:#cbd5e1; }
+.vm-botones .activo { border-color:#facc15 !important; }
+.vm-hoja { position:absolute; left:8px; right:8px; bottom:calc(156px + env(safe-area-inset-bottom)); max-height:60vh; overflow:auto; background:#0f172a; border:1px solid #334155;
+  border-radius:16px; padding:12px; box-shadow:0 10px 30px #000a; font-size:13px; }
+.vm-hoja h4 { margin:0 0 6px; color:#facc15; font-size:15px; } .vm-hoja p { margin:0 0 8px; color:#94a3b8; }
+.vm-op { display:block; background:#020617; border:1px solid #1e293b; border-radius:10px; padding:8px; margin-bottom:6px; line-height:1.5; }
+.vm-op span { display:block; margin-top:4px; color:#94a3b8; }
+.vm-op input[type=number], .vm-op select { background:#020617; color:#e2e8f0; border:1px solid #334155; border-radius:8px; padding:6px; font-size:14px; max-width:100%; }
+.vm-op input[type=number] { width:90px; } .vm-op select { display:block; width:100%; margin-top:4px; min-height:40px; }
+.vm-acciones { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; } .vm-acciones button { flex:1 1 30%; }
+.vm-hoja .vm-nota { font-size:11px; margin:0; }
+/* en pantallas anchas la vista celular se ve como un teléfono centrado */
+@media (min-width:700px) { body.vista-movil .escenario { padding-left:calc(50vw - 230px); padding-right:calc(50vw - 230px); }
+  body.vista-movil #lienzo { max-width:460px; } .vm-sup, .vm-inf, .vm-hoja, .vm-aviso { left:calc(50vw - 230px) !important; right:calc(50vw - 230px) !important; } }
+.vm-botones { grid-template-columns:repeat(5,1fr) !important; }
+.vm-botones .grabando { background:#dc2626 !important; border-color:#dc2626 !important; }
+.vm-etiqueta { display:none; position:absolute; top:calc(56px + env(safe-area-inset-top)); left:10px; max-width:calc(100% - 20px); font-size:12px !important; min-height:34px !important; padding:4px 8px !important;
+  background:#020617cc !important; font-family:ui-monospace,Menlo,Consolas,monospace; border-radius:8px !important; }
+body.vista-analisis .vm-etiqueta { display:block; }
