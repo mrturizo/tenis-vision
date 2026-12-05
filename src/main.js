@@ -6,6 +6,7 @@ import { DetectorGolpes, evaluar, fasesDe, TIPOS } from "./golpes.js";
 import { Dibujante, COLOR_FASE, etiqueta } from "./dibujo.js";
 import { Historial, descargar } from "./historial.js";
 import { graficaLinea } from "./graficas.js";
+import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -38,6 +39,10 @@ const vis = { esqueleto: true, angulos: true, pelota: true, raqueta: true, rostr
 
 const video = $("#video"), lienzo = $("#lienzo"), ctx = lienzo.getContext("2d");
 const historial = new Historial();
+// v0.5: vista de trazado (video + panel negro con el esqueleto y la trayectoria de la raqueta)
+const trazo = new Trazo();
+let vistaTrazado = q.get("trazado") != null ? q.get("trazado") !== "0" : !!cargarJSON("tenisVision.trazado", false);
+let ultimoCuadro = null; // para redibujar el panel con el video en pausa
 const dibujante = new Dibujante();
 let detectores = null, detector = new DetectorGolpes(op), corriendo = false, modo = null, flujo = null;
 let ultimoTs = 0, offsetTs = 0, previo = null, tAnterior = -1, ultimoGolpe = null;
@@ -49,8 +54,9 @@ const ANILLO = Array.from({ length: 140 }, () => ({ t: -1, c: document.createEle
 let iAnillo = 0;
 function guardarMiniatura(t) {
   const s = ANILLO[iAnillo]; iAnillo = (iAnillo + 1) % ANILLO.length;
-  s.t = t; s.c.width = 240; s.c.height = Math.round((lienzo.height / lienzo.width) * 240) || 135;
-  s.c.getContext("2d").drawImage(lienzo, 0, 0, s.c.width, s.c.height);
+  const Wv = video.videoWidth || lienzo.width; // con la vista de trazado el lienzo es doble: la miniatura toma solo el video
+  s.t = t; s.c.width = 240; s.c.height = Math.round((lienzo.height / Wv) * 240) || 135;
+  s.c.getContext("2d").drawImage(lienzo, 0, 0, Wv, lienzo.height, 0, 0, s.c.width, s.c.height);
 }
 function miniatura(t) {
   let mejor = null, d = Infinity;
@@ -68,6 +74,7 @@ async function asegurarDetectores() {
   stats.origen = detectores.origen; stats.delegado = detectores.delegado; stats.delegadoObjetos = detectores.delegadoObjetos || "CPU";
 }
 function reiniciarSesion(meta) {
+  trazo.limpiar(); ultimoCuadro = null;
   detector = new DetectorGolpes(op); previo = null; tAnterior = -1; dibujante.estela = [];
   historial.nueva({ mano: op.mano, origen: meta, golpeElegido: op.golpe, lentitud: op.lentitud });
   stats.derechas = 0; stats.golpes = 0; stats.porTipo = {}; stats.otros = 0; ultimoGolpe = null;
@@ -278,7 +285,8 @@ function arrancarBucle() {
 function procesarCuadro(t) {
   const W = video.videoWidth, H = video.videoHeight;
   if (!W) return;
-  if (lienzo.width !== W) { lienzo.width = W; lienzo.height = H; }
+  const ancho = vistaTrazado ? 2 * W : W;
+  if (lienzo.width !== ancho || lienzo.height !== H) { lienzo.width = ancho; lienzo.height = H; }
   if (t <= tAnterior) { // el video volvió atrás: reiniciar el búfer del detector
     if (t < tAnterior) { const n = detector.n; detector = new DetectorGolpes(op); detector.n = n; previo = null; }
     else return;
@@ -294,6 +302,11 @@ function procesarCuadro(t) {
   if (q.get("serie") && f) { const { prev, ...copia } = f; (window.__tenis.serie ??= []).push(JSON.parse(JSON.stringify(copia, (k, v) => (typeof v === "number" ? +v.toFixed(3) : v)))); }
   const fase = detector.faseEnVivo(f);
   dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+  if (vistaTrazado) {
+    trazo.agregar(puntoTrazo(det, op.mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
+    pintarTrazado(det);
+  }
+  ultimoCuadro = { det, f, fase };
   hud(fase, f, W);
   guardarMiniatura(t);
   stats.cuadros++; if (det.pose) stats.conPose++; if (det.pelota) stats.conPelota++; if (det.pelotaMedida) stats.conPelotaMedida++; if (det.raqueta) { stats.conRaqueta++; if (det.raqueta.origen === "seguida") stats.conRaquetaSeguida = (stats.conRaquetaSeguida ?? 0) + 1; if (det.raqueta.punta) stats.conPunta = (stats.conPunta ?? 0) + 1; } if (det.rostros.length) stats.conRostro++;
@@ -312,6 +325,21 @@ function procesarCuadro(t) {
   const seg = (performance.now() - stats.inicio) / 1000;
   stats.fps = stats.cuadros / Math.max(seg, 1e-3);
   if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} · pose ${pct(stats.conPose)} · pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) · raqueta ${pct(stats.conRaqueta)} · rostro ${pct(stats.conRostro)} · ${modo === "camara" ? stats.fps.toFixed(0) + " fps · " : ""}${stats.origen} · pose ${stats.delegado} · objetos ${stats.delegadoObjetos || "CPU"} · v${VERSION}`;
+}
+function pintarTrazado(det) {
+  const W = det.W, H = det.H, k = Math.max(0.55, W / 640);
+  dibujarTrazo(ctx, trazo, 0, k, true);
+  dibujarPanel(ctx, det, trazo, op.mano, W, W, H);
+  stats.trazo = { puntos: trazo.puntos.length, tramos: trazo.tramos().length, ...trazo.puntos.reduce((o, p) => ((o[p.origen] = (o[p.origen] ?? 0) + 1), o), {}) };
+}
+function redibujarEnPausa() { // con el video quieto no llegan cuadros: repintar el último
+  if (!ultimoCuadro || (corriendo && !video.paused)) return;
+  const { det, f, fase } = ultimoCuadro;
+  const ancho = vistaTrazado ? 2 * det.W : det.W;
+  if (lienzo.width !== ancho) { lienzo.width = ancho; lienzo.height = det.H; }
+  dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+  if (vistaTrazado) pintarTrazado(det);
+  hud(fase, f, det.W);
 }
 function resumenGolpes() {
   const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -462,6 +490,13 @@ document.querySelectorAll(".pestanas button").forEach((b) => (b.onclick = () => 
 const fechaArchivo = () => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`; };
 
 $("#version").textContent = "v" + VERSION;
+$("#vistaTrazado").checked = vistaTrazado;
+$("#vistaTrazado").onchange = (e) => { vistaTrazado = e.target.checked; guardarJSON("tenisVision.trazado", vistaTrazado); trazo.limpiar(); redibujarEnPausa(); };
+$("#btnLimpiarTrazo").onclick = () => { trazo.limpiar(); redibujarEnPausa(); };
+$("#duracionTrazo").value = q.get("trazoDur") ?? String(cargarJSON("tenisVision.trazoDuracion", 2.5) ?? "todo");
+const ponerDuracion = () => { const v = $("#duracionTrazo").value; trazo.maxEdad = v === "todo" ? null : +v; guardarJSON("tenisVision.trazoDuracion", trazo.maxEdad); };
+$("#duracionTrazo").onchange = ponerDuracion; ponerDuracion();
+window.__tenis.trazo = trazo;
 renderUltimo(null); renderHistorial(); renderAjustes();
 if (!window.isSecureContext || !navigator.mediaDevices) estado("⚠ " + explicarErrorCamara(null));
 else if (location.protocol === "file:") estado("Abriste el archivo directo: la cámara funciona, pero Chrome puede pedir permiso cada vez y los enlaces de YouTube no. Para todo, usa iniciar_windows.bat.");

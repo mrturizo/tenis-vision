@@ -1,7 +1,7 @@
 /* Tenis Visión — generado desde src/. No editar a mano. */
 (() => {
-  // ../workspace/src/config.js
-  var VERSION = "0.4.1";
+  // src/config.js
+  var VERSION = "0.5.0";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -610,7 +610,7 @@
     }
   }
 
-  // ../workspace/src/raqueta.js
+  // src/raqueta.js
   var grados = (rad) => rad * 180 / Math.PI;
   var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   function recorteRaqueta({ muneca, codo = null, mano = null, tronco = 100, W = 1280, H = 720 } = {}) {
@@ -742,7 +742,7 @@
     }
   };
 
-  // ../workspace/src/detectores.js
+  // src/detectores.js
   var VER = "1.2.3";
   var CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
   var CDN_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`;
@@ -1006,10 +1006,10 @@
           }
         };
         if (usarRoi) correr(() => {
-          const visible2 = (p) => p && (p.visibility ?? 1) > 0.3;
+          const visible3 = (p) => p && (p.visibility ?? 1) > 0.3;
           const P = (p) => ({ x: p.x * W, y: p.y * H });
           const iCodo = this.op.mano === "zurdo" ? 13 : 14, iMano = this.op.mano === "zurdo" ? 19 : 20;
-          const geom = recorteRaqueta({ muneca, codo: visible2(pose[iCodo]) ? P(pose[iCodo]) : null, mano: visible2(pose[iMano]) ? P(pose[iMano]) : null, tronco, W, H });
+          const geom = recorteRaqueta({ muneca, codo: visible3(pose[iCodo]) ? P(pose[iCodo]) : null, mano: visible3(pose[iMano]) ? P(pose[iMano]) : null, tronco, W, H });
           const mapa = this.recortar(this.lienzoRoi, fuente, geom.cx, geom.cy, geom.lado, W, H);
           volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo (recorte)");
           raquetaEnRecorte = lista.some((o) => o.clase === "tennis racket" && o.score >= o.min);
@@ -1097,7 +1097,7 @@
     }
   };
 
-  // ../workspace/src/geometria.js
+  // src/geometria.js
   var L = {
     // índices de MediaPipe Pose (33 puntos)
     nariz: 0,
@@ -1137,7 +1137,7 @@
     return ((d + 180) % 360 + 360) % 360 - 180;
   }
 
-  // ../workspace/src/biomecanica.js
+  // src/biomecanica.js
   function lados(mano) {
     const d = mano === "zurdo";
     return {
@@ -1236,7 +1236,7 @@
     return f;
   }
 
-  // ../workspace/src/golpes.js
+  // src/golpes.js
   var FASES_LADO = ["preparaci\xF3n", "swing", "impacto", "terminaci\xF3n"];
   var FASES_ARRIBA = ["preparaci\xF3n", "carga", "aceleraci\xF3n", "impacto", "terminaci\xF3n"];
   var TIPOS = {
@@ -1539,7 +1539,7 @@
     return "ok";
   }
 
-  // ../workspace/src/dibujo.js
+  // src/dibujo.js
   var CONEXIONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [27, 29], [28, 30], [15, 19], [16, 20]];
   var COLOR_FASE = { "preparaci\xF3n": "#38bdf8", "carga": "#22c55e", "aceleraci\xF3n": "#f59e0b", "swing": "#f59e0b", "impacto": "#ef4444", "terminaci\xF3n": "#a78bfa", "listo": "#94a3b8", "sin pose": "#64748b" };
   var Dibujante = class {
@@ -1665,7 +1665,7 @@
     ctx2.fillText(txt, x + 4 * k, y - 1 * k);
   }
 
-  // ../workspace/src/historial.js
+  // src/historial.js
   var CLAVE = "tenisVision.sesiones.v1";
   var Historial = class {
     constructor() {
@@ -1736,7 +1736,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
   }
 
-  // ../workspace/src/graficas.js
+  // src/graficas.js
   function graficaLinea(canvas, puntos, { titulo = "", unidad = "", rango = null, etiquetasX = null } = {}) {
     const dpr = window.devicePixelRatio || 1;
     const W = canvas.clientWidth || 600, H = canvas.clientHeight || 240;
@@ -1815,7 +1815,191 @@
     });
   }
 
-  // ../workspace/src/main.js
+  // src/trazado.js
+  var CONEXIONES2 = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [27, 29], [28, 30], [15, 19], [16, 20]];
+  var visible2 = (p) => p && (p.visibility ?? 1) >= 0.3;
+  function puntoTrazo(det, mano = "diestro") {
+    const r = det?.raqueta;
+    if (r?.punta && Number.isFinite(r.punta.x) && Number.isFinite(r.punta.y)) return { x: r.punta.x, y: r.punta.y, origen: "punta" };
+    if (r && Number.isFinite(r.x) && Number.isFinite(r.y)) return { x: r.x, y: r.y, origen: "caja" };
+    const m = det?.pose?.[mano === "zurdo" ? L.munecaI : L.munecaD];
+    if (visible2(m)) return { x: m.x * det.W, y: m.y * det.H, origen: "muneca" };
+    return null;
+  }
+  function centroCadera(pose, W, H) {
+    const a = pose?.[23], b = pose?.[24];
+    if (!visible2(a) || !visible2(b)) return null;
+    return { x: (a.x + b.x) / 2 * W, y: (a.y + b.y) / 2 * H };
+  }
+  function troncoPx(pose, W, H) {
+    const a = pose?.[11], b = pose?.[12], c = pose?.[23], d = pose?.[24];
+    if (![a, b, c, d].every(visible2)) return 100;
+    return Math.max(10, Math.hypot((a.x + b.x - (c.x + d.x)) / 2 * W, (a.y + b.y - (c.y + d.y)) / 2 * H));
+  }
+  var Trazo = class {
+    /** maxEdad: segundos de trazo que se conservan (null = todo, hasta maxPuntos). */
+    constructor({ maxPuntos = 600, maxHueco = 0.35, maxSalto = 2.2, maxEdad = 2.5 } = {}) {
+      Object.assign(this, { maxPuntos, maxHueco, maxSalto, maxEdad });
+      this.limpiar();
+    }
+    limpiar() {
+      this.puntos = [];
+      this.ultimaCadera = null;
+      this.tUltimo = null;
+    }
+    /** Referencia vertical: dónde estaba el centro de la cadera cuando empezó el trazo que se ve. */
+    get ref() {
+      return this.puntos.find((p) => p.cadera)?.cadera ?? this.ultimaCadera;
+    }
+    /** p: {x,y,origen} o null. t en s. tronco en px (escala del cuerpo). cadera: centro de cadera en px o null. */
+    agregar(p, t, tronco = 100, cadera = null) {
+      if (cadera) this.ultimaCadera = { x: cadera.x, y: cadera.y };
+      if (!p) return false;
+      const ultimo = this.puntos[this.puntos.length - 1];
+      let corte = !ultimo;
+      if (ultimo) {
+        const dt = t - ultimo.t;
+        if (dt < 0) {
+          this.limpiar();
+          corte = true;
+        } else if (dt > this.maxHueco) corte = true;
+        else if (Math.hypot(p.x - ultimo.x, p.y - ultimo.y) > this.maxSalto * Math.max(10, tronco)) corte = true;
+      }
+      this.puntos.push({ x: p.x, y: p.y, t, origen: p.origen, corte, cadera: cadera ? { x: cadera.x, y: cadera.y } : null });
+      let quitar = Math.max(0, this.puntos.length - this.maxPuntos);
+      if (this.maxEdad != null) while (quitar < this.puntos.length && t - this.puntos[quitar].t > this.maxEdad) quitar++;
+      if (quitar) {
+        this.puntos.splice(0, quitar);
+        if (this.puntos[0]) this.puntos[0].corte = true;
+      }
+      this.tUltimo = t;
+      return true;
+    }
+    /** Tramos continuos: listas de puntos que se dibujan como una sola línea. */
+    tramos() {
+      const out = [];
+      for (const p of this.puntos) {
+        if (p.corte || !out.length) out.push([]);
+        out[out.length - 1].push(p);
+      }
+      return out;
+    }
+    /** El punto más alto del trazo (menor y en la imagen): ahí va la marca horizontal. */
+    masAlto() {
+      return this.puntos.reduce((m, p) => !m || p.y < m.y ? p : m, null);
+    }
+  };
+  var COLOR_TRAZO = "#facc15";
+  function suavizar(tramo, r = 2) {
+    if (r <= 0 || tramo.length < 3) return tramo;
+    return tramo.map((p, i) => {
+      let sx = 0, sy = 0, n = 0;
+      for (let j = Math.max(0, i - r); j <= Math.min(tramo.length - 1, i + r); j++) {
+        sx += tramo[j].x;
+        sy += tramo[j].y;
+        n++;
+      }
+      return { ...p, x: sx / n, y: sy / n };
+    });
+  }
+  function dibujarTrazo(ctx2, trazo2, dx = 0, k = 1, tenue = false, r = 2) {
+    ctx2.save();
+    ctx2.lineCap = "round";
+    ctx2.lineJoin = "round";
+    for (const tramo of trazo2.tramos().map((x) => suavizar(x, r))) {
+      for (let i = 1; i < tramo.length; i++) {
+        const a = tramo[i - 1], b = tramo[i], respaldo = b.origen !== "punta";
+        ctx2.strokeStyle = COLOR_TRAZO;
+        ctx2.globalAlpha = (tenue ? 0.7 : 1) * (respaldo ? 0.45 : 1);
+        ctx2.lineWidth = (tenue ? 2.5 : 4) * k;
+        ctx2.beginPath();
+        ctx2.moveTo(a.x + dx, a.y);
+        ctx2.lineTo(b.x + dx, b.y);
+        ctx2.stroke();
+      }
+    }
+    ctx2.globalAlpha = 1;
+    const u = trazo2.puntos[trazo2.puntos.length - 1];
+    if (u) {
+      ctx2.fillStyle = "#fff";
+      ctx2.beginPath();
+      ctx2.arc(u.x + dx, u.y, 4 * k, 0, 7);
+      ctx2.fill();
+    }
+    ctx2.restore();
+  }
+  function dibujarPanel(ctx2, det, trazo2, mano, x0, W, H) {
+    const k = Math.max(0.55, W / 640);
+    ctx2.save();
+    ctx2.fillStyle = "#000";
+    ctx2.fillRect(x0, 0, W, H);
+    ctx2.strokeStyle = "#1e293b";
+    ctx2.lineWidth = 2;
+    ctx2.beginPath();
+    ctx2.moveTo(x0 + 1, 0);
+    ctx2.lineTo(x0 + 1, H);
+    ctx2.stroke();
+    const ref = trazo2.ref ?? centroCadera(det.pose, W, H);
+    if (ref) {
+      ctx2.strokeStyle = COLOR_TRAZO;
+      ctx2.globalAlpha = 0.8;
+      ctx2.lineWidth = 2 * k;
+      ctx2.beginPath();
+      ctx2.moveTo(x0 + ref.x, 0);
+      ctx2.lineTo(x0 + ref.x, H);
+      ctx2.stroke();
+      ctx2.globalAlpha = 1;
+    }
+    const alto = trazo2.masAlto();
+    if (alto) {
+      ctx2.strokeStyle = "#fff";
+      ctx2.lineWidth = 2 * k;
+      ctx2.beginPath();
+      ctx2.moveTo(x0 + alto.x - 18 * k, alto.y);
+      ctx2.lineTo(x0 + alto.x + 18 * k, alto.y);
+      ctx2.stroke();
+    }
+    const pose = det.pose;
+    if (pose) {
+      const s = lados(mano), brazo = /* @__PURE__ */ new Set([s.hombro, s.codo, s.muneca]);
+      ctx2.lineWidth = 4 * k;
+      ctx2.lineCap = "round";
+      for (const [a, b] of CONEXIONES2) {
+        const p = pose[a], q2 = pose[b];
+        if (!visible2(p) || !visible2(q2)) continue;
+        ctx2.strokeStyle = brazo.has(a) && brazo.has(b) ? "#facc15" : "#e2e8f0";
+        ctx2.beginPath();
+        ctx2.moveTo(x0 + p.x * W, p.y * H);
+        ctx2.lineTo(x0 + q2.x * W, q2.y * H);
+        ctx2.stroke();
+      }
+      ctx2.fillStyle = "#fff";
+      for (let i = 11; i < 33; i++) {
+        const p = pose[i];
+        if (!visible2(p)) continue;
+        ctx2.beginPath();
+        ctx2.arc(x0 + p.x * W, p.y * H, 3 * k, 0, 7);
+        ctx2.fill();
+      }
+      const n = pose[0];
+      if (visible2(n)) {
+        ctx2.strokeStyle = "#e2e8f0";
+        ctx2.lineWidth = 3 * k;
+        ctx2.beginPath();
+        ctx2.arc(x0 + n.x * W, n.y * H, 9 * k, 0, 7);
+        ctx2.stroke();
+      }
+    }
+    dibujarTrazo(ctx2, trazo2, x0, k, false);
+    const fuentes = trazo2.puntos.reduce((o, p) => (o[p.origen] = (o[p.origen] ?? 0) + 1, o), {});
+    const tot = trazo2.puntos.length || 1, pc = (x) => Math.round(100 * (fuentes[x] ?? 0) / tot);
+    ctx2.font = `600 ${Math.round(12 * k)}px system-ui, sans-serif`;
+    ctx2.fillStyle = "#94a3b8";
+    ctx2.fillText(trazo2.puntos.length ? `trazo: punta ${pc("punta")}% \xB7 caja ${pc("caja")}% \xB7 mu\xF1eca ${pc("muneca")}%` : "trazo: esperando la raqueta o la mu\xF1eca\u2026", x0 + 10 * k, H - 10 * k);
+    ctx2.restore();
+  }
+
+  // src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
   var WEB = document.documentElement.dataset.web === "1";
@@ -1849,6 +2033,9 @@
   var lienzo = $("#lienzo");
   var ctx = lienzo.getContext("2d");
   var historial = new Historial();
+  var trazo = new Trazo();
+  var vistaTrazado = q.get("trazado") != null ? q.get("trazado") !== "0" : !!cargarJSON("tenisVision.trazado", false);
+  var ultimoCuadro = null;
   var dibujante = new Dibujante();
   var detectores = null;
   var detector = new DetectorGolpes(op);
@@ -1871,10 +2058,11 @@
   function guardarMiniatura(t) {
     const s = ANILLO[iAnillo];
     iAnillo = (iAnillo + 1) % ANILLO.length;
+    const Wv = video.videoWidth || lienzo.width;
     s.t = t;
     s.c.width = 240;
-    s.c.height = Math.round(lienzo.height / lienzo.width * 240) || 135;
-    s.c.getContext("2d").drawImage(lienzo, 0, 0, s.c.width, s.c.height);
+    s.c.height = Math.round(lienzo.height / Wv * 240) || 135;
+    s.c.getContext("2d").drawImage(lienzo, 0, 0, Wv, lienzo.height, 0, 0, s.c.width, s.c.height);
   }
   function miniatura(t) {
     let mejor = null, d = Infinity;
@@ -1898,6 +2086,8 @@
     stats.delegadoObjetos = detectores.delegadoObjetos || "CPU";
   }
   function reiniciarSesion(meta) {
+    trazo.limpiar();
+    ultimoCuadro = null;
     detector = new DetectorGolpes(op);
     previo = null;
     tAnterior = -1;
@@ -2177,8 +2367,9 @@
     var _a, _b;
     const W = video.videoWidth, H = video.videoHeight;
     if (!W) return;
-    if (lienzo.width !== W) {
-      lienzo.width = W;
+    const ancho = vistaTrazado ? 2 * W : W;
+    if (lienzo.width !== ancho || lienzo.height !== H) {
+      lienzo.width = ancho;
       lienzo.height = H;
     }
     if (t <= tAnterior) {
@@ -2206,6 +2397,11 @@
     }
     const fase = detector.faseEnVivo(f);
     dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+    if (vistaTrazado) {
+      trazo.agregar(puntoTrazo(det, op.mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
+      pintarTrazado(det);
+    }
+    ultimoCuadro = { det, f, fase };
     hud(fase, f, W);
     guardarMiniatura(t);
     stats.cuadros++;
@@ -2246,6 +2442,24 @@
     const seg = (performance.now() - stats.inicio) / 1e3;
     stats.fps = stats.cuadros / Math.max(seg, 1e-3);
     if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} \xB7 pose ${pct(stats.conPose)} \xB7 pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) \xB7 raqueta ${pct(stats.conRaqueta)} \xB7 rostro ${pct(stats.conRostro)} \xB7 ${modo === "camara" ? stats.fps.toFixed(0) + " fps \xB7 " : ""}${stats.origen} \xB7 pose ${stats.delegado} \xB7 objetos ${stats.delegadoObjetos || "CPU"} \xB7 v${VERSION}`;
+  }
+  function pintarTrazado(det) {
+    const W = det.W, H = det.H, k = Math.max(0.55, W / 640);
+    dibujarTrazo(ctx, trazo, 0, k, true);
+    dibujarPanel(ctx, det, trazo, op.mano, W, W, H);
+    stats.trazo = { puntos: trazo.puntos.length, tramos: trazo.tramos().length, ...trazo.puntos.reduce((o, p) => (o[p.origen] = (o[p.origen] ?? 0) + 1, o), {}) };
+  }
+  function redibujarEnPausa() {
+    if (!ultimoCuadro || corriendo && !video.paused) return;
+    const { det, f, fase } = ultimoCuadro;
+    const ancho = vistaTrazado ? 2 * det.W : det.W;
+    if (lienzo.width !== ancho) {
+      lienzo.width = ancho;
+      lienzo.height = det.H;
+    }
+    dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+    if (vistaTrazado) pintarTrazado(det);
+    hud(fase, f, det.W);
   }
   function resumenGolpes() {
     const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -2492,6 +2706,26 @@
     return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`;
   };
   $("#version").textContent = "v" + VERSION;
+  $("#vistaTrazado").checked = vistaTrazado;
+  $("#vistaTrazado").onchange = (e) => {
+    vistaTrazado = e.target.checked;
+    guardarJSON("tenisVision.trazado", vistaTrazado);
+    trazo.limpiar();
+    redibujarEnPausa();
+  };
+  $("#btnLimpiarTrazo").onclick = () => {
+    trazo.limpiar();
+    redibujarEnPausa();
+  };
+  $("#duracionTrazo").value = q.get("trazoDur") ?? String(cargarJSON("tenisVision.trazoDuracion", 2.5) ?? "todo");
+  var ponerDuracion = () => {
+    const v = $("#duracionTrazo").value;
+    trazo.maxEdad = v === "todo" ? null : +v;
+    guardarJSON("tenisVision.trazoDuracion", trazo.maxEdad);
+  };
+  $("#duracionTrazo").onchange = ponerDuracion;
+  ponerDuracion();
+  window.__tenis.trazo = trazo;
   renderUltimo(null);
   renderHistorial();
   renderAjustes();

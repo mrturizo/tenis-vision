@@ -124,6 +124,11 @@
       <label><input type="checkbox" data-vis="raqueta" checked> raqueta</label>
       <label><input type="checkbox" data-vis="rostro" checked> rostro</label>
     </div>
+    <div class="vis trazado" title="Al lado del video, un panel negro con el esqueleto solo y la trayectoria de la cabeza de la raqueta">
+      <label><input type="checkbox" id="vistaTrazado"> 〰 vista de trazado</label>
+      <select id="duracionTrazo" title="Cuánto trazo se conserva"><option value="1.5">trazo: últimos 1,5 s</option><option value="2.5">trazo: últimos 2,5 s</option><option value="5">trazo: últimos 5 s</option><option value="todo">trazo: todo (hasta limpiar)</option></select>
+      <button id="btnLimpiarTrazo">🧹 Limpiar trazo</button>
+    </div>
   </section>
   <section class="caja"><div id="ultimo"></div></section>
 </main>
