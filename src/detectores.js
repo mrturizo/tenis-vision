@@ -5,6 +5,8 @@
 // pelota se ven más grandes), la pelota se sigue en el tiempo (filtro alfa-beta) y el rostro se
 // busca en un recorte de la cabeza que da la pose, con suavizado.
 
+import { SeguidorRaqueta } from "./raqueta.js";
+
 const VER = "1.2.3";
 const CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
 const CDN_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`;
@@ -100,7 +102,7 @@ class SuavizadorRostro {
 export class Detectores {
   constructor(opciones) {
     this.op = opciones; this.cuadro = 0; this.ultimoRostro = []; this.ultimosObjetos = []; this.corridasObjetos = 0;
-    this.seguidor = new SeguidorPelota(); this.suavRostro = new SuavizadorRostro(); this.raquetaGuardada = null; this.grisAnterior = null;
+    this.seguidor = new SeguidorPelota(); this.suavRostro = new SuavizadorRostro(); this.raquetaGuardada = null; this.seguidorRaqueta = new SeguidorRaqueta(); this.raquetasCand = []; this.grisAnterior = null;
   }
 
   async iniciar(progreso = () => {}) {
@@ -128,7 +130,7 @@ export class Detectores {
     const rutaObj = this.op.modeloObjetos === "lite2" ? f.modelos.objetos_lite2 : f.modelos.objetos;
     this.objetos = (await crearConRespaldo(mp.ObjectDetector, fileset, {
       baseOptions: { modelAssetPath: rutaObj }, runningMode: "IMAGE",
-      scoreThreshold: 0.2, maxResults: 6,
+      scoreThreshold: 0.1, maxResults: 8, // el filtro real se aplica después, por clase (la raqueta sigue con umbral bajo si ya estaba siendo seguida)
       categoryAllowlist: ["sports ball", "tennis racket"],
     }, cpu)).tarea;
     this.lienzoColor = document.createElement("canvas");
@@ -210,6 +212,7 @@ export class Detectores {
         }
       } catch {}
       this.ultimosObjetos = lista.filter((o) => o.score >= o.min);
+      this.raquetasCand = lista.filter((o) => o.clase === "tennis racket"); // todas (≥ 0,1): las filtra el seguidor de raqueta
       if (this.ultimosObjetos.some((o) => o.clase === "sports ball")) this.corridasConPelota = (this.corridasConPelota ?? 0) + 1;
       if (this.ultimosObjetos.some((o) => o.clase === "tennis racket")) this.corridasConRaqueta = (this.corridasConRaqueta ?? 0) + 1;
       this.munecaObjetos = muneca;
@@ -219,9 +222,17 @@ export class Detectores {
       if (o.clase === "tennis racket" && (!raqueta || o.score > raqueta.score)) raqueta = o;
       if (o.clase === "sports ball" && (!pelotaMed || o.score > pelotaMed.score)) pelotaMed = o;
     }
-    // la raqueta guardada entre corridas se mueve con la muñeca
-    if (raqueta && !this.objetosFrescos && muneca && this.munecaObjetos) raqueta = { ...raqueta, x: raqueta.x + muneca.x - this.munecaObjetos.x, y: raqueta.y + muneca.y - this.munecaObjetos.y };
-    if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
+    if (this.op.raquetaMejorada !== false && pose && muneca) {
+      // v0.4: raqueta elegida cerca de la muñeca, seguida entre corridas y con punta/ángulo estimados (src/raqueta.js)
+      const otra = (() => { const q = pose[this.op.mano === "zurdo" ? 16 : 15]; return { x: q.x * W, y: q.y * H }; })();
+      const cd = pose[this.op.mano === "zurdo" ? 13 : 14], codo = cd && (cd.visibility ?? 1) > 0.3 ? { x: cd.x * W, y: cd.y * H } : null;
+      raqueta = this.seguidorRaqueta.actualizar(this.raquetasCand, this.objetosFrescos, muneca, otra, codo, tronco);
+    } else {
+      if (this.op.raquetaMejorada !== false) this.seguidorRaqueta.reiniciar();
+      // la raqueta guardada entre corridas se mueve con la muñeca
+      if (raqueta && !this.objetosFrescos && muneca && this.munecaObjetos) raqueta = { ...raqueta, x: raqueta.x + muneca.x - this.munecaObjetos.x, y: raqueta.y + muneca.y - this.munecaObjetos.y };
+      if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
+    }
     if (pelotaMed && !this.objetosFrescos) pelotaMed = null; // la pelota se mueve demasiado: no se reutiliza, la sigue el filtro
     if (pelotaMed) pelotaMed = { x: pelotaMed.x, y: pelotaMed.y, w: pelotaMed.w, h: pelotaMed.h, score: pelotaMed.score, origen: pelotaMed.origen };
     if (!pelotaMed && this.op.pelotaPorColor && this.cuadro % 2 === 0) pelotaMed = this.pelotaPorColor(fuente, W, H, t, tronco, muneca);

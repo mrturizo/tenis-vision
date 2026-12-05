@@ -1,6 +1,6 @@
 (() => {
   // src/config.js
-  var VERSION = "0.3.1";
+  var VERSION = "0.4.0";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -19,6 +19,8 @@
     rostroCadaN: 3,
     umbralObjetos: 0.3,
     // confianza mínima pelota/raqueta
+    raquetaMejorada: true,
+    // v0.4: raqueta elegida cerca de la muñeca, seguida entre cuadros, con punta y ángulo estimados
     pelotaPorColor: true,
     // respaldo experimental: pelota amarilla-verde por color
     // Detección automática del golpe (parámetros de detección, NO de técnica):
@@ -607,6 +609,96 @@
     }
   }
 
+  // src/raqueta.js
+  var grados = (rad) => rad * 180 / Math.PI;
+  var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  function salidaRayo(o, d, caja) {
+    const x0 = caja.x - caja.w / 2, x1 = caja.x + caja.w / 2, y0 = caja.y - caja.h / 2, y1 = caja.y + caja.h / 2;
+    let tmin = -Infinity, tmax = Infinity;
+    for (const [p, v, a, b] of [[o.x, d.x, x0, x1], [o.y, d.y, y0, y1]]) {
+      if (Math.abs(v) < 1e-9) {
+        if (p < a || p > b) return null;
+        continue;
+      }
+      const t1 = (a - p) / v, t2 = (b - p) / v;
+      tmin = Math.max(tmin, Math.min(t1, t2));
+      tmax = Math.min(tmax, Math.max(t1, t2));
+    }
+    if (tmax < tmin || tmax < 0) return null;
+    return { x: o.x + d.x * tmax, y: o.y + d.y * tmax };
+  }
+  function estimarPunta(caja, muneca, codo = null) {
+    if (!caja || !muneca) return null;
+    const c = { x: caja.x, y: caja.y };
+    let d = { x: c.x - muneca.x, y: c.y - muneca.y };
+    const L2 = Math.hypot(d.x, d.y), tam = Math.max(caja.w, caja.h);
+    let fiable = true;
+    if (L2 < 0.18 * tam) {
+      fiable = false;
+      const largo = caja.w >= caja.h ? { x: 1, y: 0 } : { x: 0, y: 1 };
+      let s = 1;
+      if (codo) {
+        const a = { x: muneca.x - codo.x, y: muneca.y - codo.y };
+        s = Math.sign(a.x * largo.x + a.y * largo.y) || 1;
+      }
+      d = { x: largo.x * s, y: largo.y * s };
+    } else d = { x: d.x / L2, y: d.y / L2 };
+    const punta = salidaRayo(muneca, d, caja) ?? { x: c.x + d.x * tam / 2, y: c.y + d.y * tam / 2 };
+    const v = { x: punta.x - muneca.x, y: punta.y - muneca.y };
+    return { punta, angulo: grados(Math.atan2(-v.y, v.x)), largo: Math.hypot(v.x, v.y), fiable };
+  }
+  var SeguidorRaqueta = class {
+    constructor({ radio = 2.5, umbralContinuar = 0.2, maxPerdidas = 3, minHold = 0.3, alfa = 0.6 } = {}) {
+      Object.assign(this, { radio, umbralContinuar, maxPerdidas, minHold, alfa });
+      this.e = null;
+      this.perdidas = 0;
+    }
+    reiniciar() {
+      this.e = null;
+      this.perdidas = 0;
+    }
+    /**
+     * cands: cajas {x,y,w,h,score,min} de la última corrida del detector (solo si `frescos`).
+     * muneca / otraMuneca / codo: puntos en px (o null). tronco en px. Devuelve la raqueta a dibujar o null.
+     */
+    actualizar(cands, frescos, muneca, otraMuneca, codo, tronco) {
+      if (!muneca) {
+        this.e = null;
+        return null;
+      }
+      const T = tronco ?? 100;
+      if (frescos) {
+        const cerca = (o) => Math.min(dist(o, muneca), otraMuneca ? dist(o, otraMuneca) : Infinity) <= this.radio * T;
+        const esperada = this.e ? { x: muneca.x + this.e.dx, y: muneca.y + this.e.dy } : null;
+        let mejor = null, mejorPts = -Infinity;
+        for (const o of cands) {
+          if (!cerca(o)) continue;
+          const continua = esperada && dist(o, esperada) <= 0.9 * T + 0.5 * Math.max(this.e.w, this.e.h);
+          if (o.score < (continua ? this.umbralContinuar : o.min)) continue;
+          const pts = o.score + (continua ? 0.15 : 0) - 0.05 * dist(o, muneca) / T;
+          if (pts > mejorPts) {
+            mejorPts = pts;
+            mejor = o;
+          }
+        }
+        if (mejor) {
+          const dx = mejor.x - muneca.x, dy = mejor.y - muneca.y;
+          if (this.e && dist({ x: dx, y: dy }, { x: this.e.dx, y: this.e.dy }) < 1.2 * T) {
+            const a = this.alfa, e2 = this.e;
+            this.e = { dx: e2.dx + a * (dx - e2.dx), dy: e2.dy + a * (dy - e2.dy), w: e2.w + a * (mejor.w - e2.w), h: e2.h + a * (mejor.h - e2.h), score: mejor.score, n: e2.n + 1 };
+          } else this.e = { dx, dy, w: mejor.w, h: mejor.h, score: mejor.score, n: 1 };
+          this.perdidas = 0;
+          this.origen = mejor.origen ?? "modelo";
+        } else if (this.e && (++this.perdidas > this.maxPerdidas || this.e.score < this.minHold)) this.e = null;
+      }
+      if (!this.e) return null;
+      const e = this.e, vista = this.perdidas === 0;
+      const caja = { x: muneca.x + e.dx, y: muneca.y + e.dy, w: e.w, h: e.h, score: vista ? e.score : e.score * Math.pow(0.8, this.perdidas), origen: vista ? this.origen : "seguida" };
+      const pt = estimarPunta(caja, muneca, codo);
+      return pt ? { ...caja, punta: pt.punta, angulo: pt.angulo, fiable: pt.fiable } : caja;
+    }
+  };
+
   // src/detectores.js
   var VER = "1.2.3";
   var CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
@@ -725,6 +817,8 @@
       this.seguidor = new SeguidorPelota();
       this.suavRostro = new SuavizadorRostro();
       this.raquetaGuardada = null;
+      this.seguidorRaqueta = new SeguidorRaqueta();
+      this.raquetasCand = [];
       this.grisAnterior = null;
     }
     async iniciar(progreso = () => {
@@ -768,8 +862,9 @@
       this.objetos = (await crearConRespaldo(mp.ObjectDetector, fileset, {
         baseOptions: { modelAssetPath: rutaObj },
         runningMode: "IMAGE",
-        scoreThreshold: 0.2,
-        maxResults: 6,
+        scoreThreshold: 0.1,
+        maxResults: 8,
+        // el filtro real se aplica después, por clase (la raqueta sigue con umbral bajo si ya estaba siendo seguida)
         categoryAllowlist: ["sports ball", "tennis racket"]
       }, cpu)).tarea;
       this.lienzoColor = document.createElement("canvas");
@@ -855,6 +950,7 @@
         } catch {
         }
         this.ultimosObjetos = lista.filter((o) => o.score >= o.min);
+        this.raquetasCand = lista.filter((o) => o.clase === "tennis racket");
         if (this.ultimosObjetos.some((o) => o.clase === "sports ball")) this.corridasConPelota = (this.corridasConPelota ?? 0) + 1;
         if (this.ultimosObjetos.some((o) => o.clase === "tennis racket")) this.corridasConRaqueta = (this.corridasConRaqueta ?? 0) + 1;
         this.munecaObjetos = muneca;
@@ -864,8 +960,18 @@
         if (o.clase === "tennis racket" && (!raqueta || o.score > raqueta.score)) raqueta = o;
         if (o.clase === "sports ball" && (!pelotaMed || o.score > pelotaMed.score)) pelotaMed = o;
       }
-      if (raqueta && !this.objetosFrescos && muneca && this.munecaObjetos) raqueta = { ...raqueta, x: raqueta.x + muneca.x - this.munecaObjetos.x, y: raqueta.y + muneca.y - this.munecaObjetos.y };
-      if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
+      if (this.op.raquetaMejorada !== false && pose && muneca) {
+        const otra = (() => {
+          const q2 = pose[this.op.mano === "zurdo" ? 16 : 15];
+          return { x: q2.x * W, y: q2.y * H };
+        })();
+        const cd = pose[this.op.mano === "zurdo" ? 13 : 14], codo = cd && (cd.visibility ?? 1) > 0.3 ? { x: cd.x * W, y: cd.y * H } : null;
+        raqueta = this.seguidorRaqueta.actualizar(this.raquetasCand, this.objetosFrescos, muneca, otra, codo, tronco);
+      } else {
+        if (this.op.raquetaMejorada !== false) this.seguidorRaqueta.reiniciar();
+        if (raqueta && !this.objetosFrescos && muneca && this.munecaObjetos) raqueta = { ...raqueta, x: raqueta.x + muneca.x - this.munecaObjetos.x, y: raqueta.y + muneca.y - this.munecaObjetos.y };
+        if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
+      }
       if (pelotaMed && !this.objetosFrescos) pelotaMed = null;
       if (pelotaMed) pelotaMed = { x: pelotaMed.x, y: pelotaMed.y, w: pelotaMed.w, h: pelotaMed.h, score: pelotaMed.score, origen: pelotaMed.origen };
       if (!pelotaMed && this.op.pelotaPorColor && this.cuadro % 2 === 0) pelotaMed = this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
@@ -948,15 +1054,15 @@
   var norma = (v) => Math.hypot(v.x, v.y, v.z ?? 0);
   var norma2 = (v) => Math.hypot(v.x, v.y);
   var dot = (a, b) => a.x * b.x + a.y * b.y + (a.z ?? 0) * (b.z ?? 0);
-  var grados = (r) => r * 180 / Math.PI;
+  var grados2 = (r) => r * 180 / Math.PI;
   function angulo3(a, b, c) {
     const u = sub(a, b), v = sub(c, b);
     const d = norma(u) * norma(v);
     if (!d) return NaN;
-    return grados(Math.acos(Math.max(-1, Math.min(1, dot(u, v) / d))));
+    return grados2(Math.acos(Math.max(-1, Math.min(1, dot(u, v) / d))));
   }
   function anguloHorizontal(a, b) {
-    return grados(Math.atan2(b.z - a.z, b.x - a.x));
+    return grados2(Math.atan2(b.z - a.z, b.x - a.x));
   }
   function envolver(d) {
     return ((d + 180) % 360 + 360) % 360 - 180;
@@ -1437,11 +1543,34 @@
         ctx2.stroke();
       }
       if (det.raqueta && vis2.raqueta) {
-        const r = det.raqueta;
+        const r = det.raqueta, seguida = r.origen === "seguida";
         ctx2.strokeStyle = "#f472b6";
         ctx2.lineWidth = 3 * k;
+        if (seguida) ctx2.setLineDash([5 * k, 4 * k]);
         ctx2.strokeRect(r.x - r.w / 2, r.y - r.h / 2, r.w, r.h);
-        etiqueta(ctx2, `raqueta ${(r.score * 100).toFixed(0)}%`, r.x - r.w / 2, r.y - r.h / 2 - 4 * k, "#f472b6", k);
+        ctx2.setLineDash([]);
+        let txt = `raqueta ${(r.score * 100).toFixed(0)}%${seguida ? " (seguida)" : ""}`;
+        if (r.punta && pose) {
+          const m = pose[mano === "zurdo" ? 15 : 16];
+          ctx2.strokeStyle = r.fiable ? "#fb7185" : "#fda4af";
+          ctx2.lineWidth = 4 * k;
+          ctx2.lineCap = "round";
+          if (!r.fiable) ctx2.setLineDash([3 * k, 5 * k]);
+          ctx2.beginPath();
+          ctx2.moveTo(m.x * W, m.y * H);
+          ctx2.lineTo(r.punta.x, r.punta.y);
+          ctx2.stroke();
+          ctx2.setLineDash([]);
+          ctx2.fillStyle = "#fff";
+          ctx2.strokeStyle = "#e11d48";
+          ctx2.lineWidth = 2 * k;
+          ctx2.beginPath();
+          ctx2.arc(r.punta.x, r.punta.y, 5 * k, 0, 7);
+          ctx2.fill();
+          ctx2.stroke();
+          txt += ` \xB7 ${r.angulo.toFixed(0)}\xB0${r.fiable ? "" : "?"}`;
+        }
+        etiqueta(ctx2, txt, r.x - r.w / 2, r.y - r.h / 2 - 4 * k, "#f472b6", k);
       }
       if (det.pelota && vis2.pelota) {
         const p = det.pelota;
@@ -2013,7 +2142,11 @@
     if (det.pose) stats.conPose++;
     if (det.pelota) stats.conPelota++;
     if (det.pelotaMedida) stats.conPelotaMedida++;
-    if (det.raqueta) stats.conRaqueta++;
+    if (det.raqueta) {
+      stats.conRaqueta++;
+      if (det.raqueta.origen === "seguida") stats.conRaquetaSeguida = (stats.conRaquetaSeguida ?? 0) + 1;
+      if (det.raqueta.punta) stats.conPunta = (stats.conPunta ?? 0) + 1;
+    }
     if (det.rostros.length) stats.conRostro++;
     const g = detector.agregar(f);
     if (g && g.tipo !== "otro") {

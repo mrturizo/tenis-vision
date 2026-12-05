@@ -51,8 +51,18 @@ export class Dibujante {
       this.estela.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
     }
     if (det.raqueta && vis.raqueta) {
-      const r = det.raqueta; ctx.strokeStyle = "#f472b6"; ctx.lineWidth = 3 * k;
-      ctx.strokeRect(r.x - r.w / 2, r.y - r.h / 2, r.w, r.h); etiqueta(ctx, `raqueta ${(r.score * 100).toFixed(0)}%`, r.x - r.w / 2, r.y - r.h / 2 - 4 * k, "#f472b6", k);
+      const r = det.raqueta, seguida = r.origen === "seguida"; ctx.strokeStyle = "#f472b6"; ctx.lineWidth = 3 * k;
+      if (seguida) ctx.setLineDash([5 * k, 4 * k]);
+      ctx.strokeRect(r.x - r.w / 2, r.y - r.h / 2, r.w, r.h); ctx.setLineDash([]);
+      let txt = `raqueta ${(r.score * 100).toFixed(0)}%${seguida ? " (seguida)" : ""}`;
+      if (r.punta && pose) { // eje mango → punta (estimado a partir de la caja) y ángulo en la imagen
+        const m = pose[mano === "zurdo" ? 15 : 16]; ctx.strokeStyle = r.fiable ? "#fb7185" : "#fda4af"; ctx.lineWidth = 4 * k; ctx.lineCap = "round";
+        if (!r.fiable) ctx.setLineDash([3 * k, 5 * k]);
+        ctx.beginPath(); ctx.moveTo(m.x * W, m.y * H); ctx.lineTo(r.punta.x, r.punta.y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = "#fff"; ctx.strokeStyle = "#e11d48"; ctx.lineWidth = 2 * k; ctx.beginPath(); ctx.arc(r.punta.x, r.punta.y, 5 * k, 0, 7); ctx.fill(); ctx.stroke();
+        txt += ` · ${r.angulo.toFixed(0)}°${r.fiable ? "" : "?"}`;
+      }
+      etiqueta(ctx, txt, r.x - r.w / 2, r.y - r.h / 2 - 4 * k, "#f472b6", k);
     }
     if (det.pelota && vis.pelota) {
       const p = det.pelota; ctx.strokeStyle = "#a3e635"; ctx.lineWidth = 3 * k;
