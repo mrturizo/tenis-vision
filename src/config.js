@@ -2,7 +2,7 @@
 // REGLA: solo se ponen rangos que salen de una fuente citada. Si no hay rango
 // confiable, el valor queda en null y Martín puede escribir el suyo en Ajustes.
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.7.0";
 
 export const OPCIONES_POR_DEFECTO = {
   mano: "diestro",            // "diestro" | "zurdo"

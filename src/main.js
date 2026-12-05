@@ -7,6 +7,8 @@ import { Dibujante, COLOR_FASE, etiqueta } from "./dibujo.js";
 import { Historial, descargar } from "./historial.js";
 import { graficaLinea } from "./graficas.js";
 import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
+import { VistaMovil } from "./movil.js";
+import { VistaAnalisis, OPCIONES_ETIQUETA } from "./analisis.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -301,13 +303,13 @@ function procesarCuadro(t) {
   previo = f;
   if (q.get("serie") && f) { const { prev, ...copia } = f; (window.__tenis.serie ??= []).push(JSON.parse(JSON.stringify(copia, (k, v) => (typeof v === "number" ? +v.toFixed(3) : v)))); }
   const fase = detector.faseEnVivo(f);
-  dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+  pintarBase(det, f, fase, true, t);
   if (vistaTrazado) {
     trazo.agregar(puntoTrazo(det, op.mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
     pintarTrazado(det);
   }
   ultimoCuadro = { det, f, fase };
-  hud(fase, f, W);
+  if (!movil.activa && !analisis.activa) hud(fase, f, W);
   guardarMiniatura(t);
   stats.cuadros++; if (det.pose) stats.conPose++; if (det.pelota) stats.conPelota++; if (det.pelotaMedida) stats.conPelotaMedida++; if (det.raqueta) { stats.conRaqueta++; if (det.raqueta.origen === "seguida") stats.conRaquetaSeguida = (stats.conRaquetaSeguida ?? 0) + 1; if (det.raqueta.punta) stats.conPunta = (stats.conPunta ?? 0) + 1; } if (det.rostros.length) stats.conRostro++;
   const g = detector.agregar(f);
@@ -337,9 +339,9 @@ function redibujarEnPausa() { // con el video quieto no llegan cuadros: repintar
   const { det, f, fase } = ultimoCuadro;
   const ancho = vistaTrazado ? 2 * det.W : det.W;
   if (lienzo.width !== ancho) { lienzo.width = ancho; lienzo.height = det.H; }
-  dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+  pintarBase(det, f, fase, false);
   if (vistaTrazado) pintarTrazado(det);
-  hud(fase, f, det.W);
+  if (!movil.activa && !analisis.activa) hud(fase, f, det.W);
 }
 function resumenGolpes() {
   const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -497,6 +499,41 @@ $("#duracionTrazo").value = q.get("trazoDur") ?? String(cargarJSON("tenisVision.
 const ponerDuracion = () => { const v = $("#duracionTrazo").value; trazo.maxEdad = v === "todo" ? null : +v; guardarJSON("tenisVision.trazoDuracion", trazo.maxEdad); };
 $("#duracionTrazo").onchange = ponerDuracion; ponerDuracion();
 window.__tenis.trazo = trazo;
+// v0.7: vista celular (src/movil.js) con medidas calibradas (src/escala.js). Ocupa la pantalla con el lienzo;
+// el resto de la página sigue igual debajo. No convive con la vista de trazado (el lienzo doble no cabe a lo alto).
+// Vista análisis (src/analisis.js): gris, esqueleto rojo, estela verde de la raqueta, esquinas y etiqueta.
+const sinTrazado = () => { if (vistaTrazado) { $("#vistaTrazado").checked = false; $("#vistaTrazado").dispatchEvent(new Event("change")); } };
+const analisis = new VistaAnalisis();
+const movil = new VistaMovil({ lienzo, video, escenario: $(".escenario"), hooks: {
+  pausar: () => { if (!video.paused) video.pause(); },
+  redibujar: () => redibujarEnPausa(),
+  alActivar: (on) => { $("#vistaMovil").checked = on; if (on) sinTrazado(); },
+  alternarAnalisis: () => ponerAnalisis(!analisis.activa),
+} });
+function pintarBase(det, f, fase, fresco, t) {
+  if (analisis.activa && !movil.marcando && !movil.marcas.length) analisis.dibujar(ctx, video, det, op.mano, movil.escala(), t, fresco, op.golpe, ultimoGolpe?.tipo);
+  else if (movil.activa) movil.dibujar(ctx, video, det, op.mano, fresco);
+  else dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+}
+const selEtiqueta = [$("#etiquetaAnalisis"), movil.selectorEtiqueta(OPCIONES_ETIQUETA)];
+function ponerAnalisis(on, guardar = true) {
+  analisis.activa = !!on; analisis.limpiar(); $("#vistaAnalisis").checked = analisis.activa;
+  document.body.classList.toggle("vista-analisis", analisis.activa);
+  if (guardar) guardarJSON("tenisVision.analisis", analisis.activa);
+  if (analisis.activa) sinTrazado();
+  redibujarEnPausa();
+}
+analisis.etiqueta = q.get("etiqueta") || cargarJSON("tenisVision.analisisEtiqueta", "auto") || "auto";
+for (const sel of selEtiqueta) {
+  sel.innerHTML = OPCIONES_ETIQUETA.map(([v, t]) => `<option value="${v}">${t}</option>`).join(""); sel.value = analisis.etiqueta;
+  sel.onchange = () => { analisis.etiqueta = sel.value; selEtiqueta.forEach((x) => (x.value = sel.value)); guardarJSON("tenisVision.analisisEtiqueta", sel.value); redibujarEnPausa(); };
+}
+video.addEventListener("loadstart", () => analisis.limpiar());
+$("#vistaAnalisis").onchange = (e) => ponerAnalisis(e.target.checked);
+$("#vistaMovil").onchange = (e) => movil.activar(e.target.checked);
+movil.activar(VistaMovil.preferida(q), false);
+ponerAnalisis(q.get("analisis") != null ? q.get("analisis") !== "0" : !!cargarJSON("tenisVision.analisis", false), false);
+window.__tenis.movil = movil; window.__tenis.analisis = analisis;
 renderUltimo(null); renderHistorial(); renderAjustes();
 if (!window.isSecureContext || !navigator.mediaDevices) estado("⚠ " + explicarErrorCamara(null));
 else if (location.protocol === "file:") estado("Abriste el archivo directo: la cámara funciona, pero Chrome puede pedir permiso cada vez y los enlaces de YouTube no. Para todo, usa iniciar_windows.bat.");
