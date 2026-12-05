@@ -1,0 +1,1 @@
+Captura de la v0.6.0 (práctica contra la pared) en Chrome sin pantalla, sobre el clip sintético demo/pared_sintetica.mp4. Ese video lo genera demo/generar_pared_sintetica.py: no hay personas ni material de terceros (ver demo/LICENCIA_PARED.txt). El punto amarillo quieto arriba a la izquierda es un dibujo que el análisis no cuenta como impacto.

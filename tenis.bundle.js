@@ -1,7 +1,7 @@
 /* Tenis Visión — generado desde src/. No editar a mano. */
 (() => {
   // src/config.js
-  var VERSION = "0.7.0";
+  var VERSION = "0.6.0";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -742,6 +742,546 @@
     }
   };
 
+  // src/geometria.js
+  var L = {
+    // índices de MediaPipe Pose (33 puntos)
+    nariz: 0,
+    ojoI: 2,
+    ojoD: 5,
+    orejaI: 7,
+    orejaD: 8,
+    hombroI: 11,
+    hombroD: 12,
+    codoI: 13,
+    codoD: 14,
+    munecaI: 15,
+    munecaD: 16,
+    caderaI: 23,
+    caderaD: 24,
+    rodillaI: 25,
+    rodillaD: 26,
+    tobilloI: 27,
+    tobilloD: 28
+  };
+  var sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: (a.z ?? 0) - (b.z ?? 0) });
+  var mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z ?? 0) + (b.z ?? 0)) / 2 });
+  var norma = (v) => Math.hypot(v.x, v.y, v.z ?? 0);
+  var norma2 = (v) => Math.hypot(v.x, v.y);
+  var dot = (a, b) => a.x * b.x + a.y * b.y + (a.z ?? 0) * (b.z ?? 0);
+  var grados2 = (r) => r * 180 / Math.PI;
+  function angulo3(a, b, c) {
+    const u = sub(a, b), v = sub(c, b);
+    const d = norma(u) * norma(v);
+    if (!d) return NaN;
+    return grados2(Math.acos(Math.max(-1, Math.min(1, dot(u, v) / d))));
+  }
+  function anguloHorizontal(a, b) {
+    return grados2(Math.atan2(b.z - a.z, b.x - a.x));
+  }
+  function envolver(d) {
+    return ((d + 180) % 360 + 360) % 360 - 180;
+  }
+
+  // src/pared.js
+  var DIAMETRO_PELOTA_M = 0.067;
+  function areaAbsoluta(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q2 = pts[(i + 1) % pts.length];
+      a += p.x * q2.y - q2.x * p.y;
+    }
+    return Math.abs(a) / 2;
+  }
+  function resolverLineal(A, b) {
+    const n = b.length;
+    const M = A.map((fila, i) => [...fila, b[i]]);
+    for (let col = 0; col < n; col++) {
+      let piv = col, mejor = Math.abs(M[col][col]);
+      for (let r = col + 1; r < n; r++) {
+        const v = Math.abs(M[r][col]);
+        if (v > mejor) {
+          mejor = v;
+          piv = r;
+        }
+      }
+      if (mejor < 1e-12) return null;
+      if (piv !== col) {
+        const tmp = M[col];
+        M[col] = M[piv];
+        M[piv] = tmp;
+      }
+      const div = M[col][col];
+      for (let c = col; c <= n; c++) M[col][c] /= div;
+      for (let r = 0; r < n; r++) {
+        if (r === col) continue;
+        const f = M[r][col];
+        if (!f) continue;
+        for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
+      }
+    }
+    return M.map((fila) => fila[n]);
+  }
+  function homografiaDesdeEsquinas(esquinas) {
+    if (!esquinas || esquinas.length !== 4) return null;
+    if (esquinas.some((p) => !p || !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+    if (areaAbsoluta(esquinas) < 16) return null;
+    const dest = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const A = [], b = [];
+    for (let i = 0; i < 4; i++) {
+      const { x, y } = esquinas[i];
+      const [u, v] = dest[i];
+      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]);
+      b.push(u);
+      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]);
+      b.push(v);
+    }
+    const h = resolverLineal(A, b);
+    if (!h) return null;
+    return [...h, 1];
+  }
+  function aplicarHomografia(H, x, y) {
+    if (!H || H.length !== 9 || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const w = H[6] * x + H[7] * y + H[8];
+    if (Math.abs(w) < 1e-9) return null;
+    return { u: (H[0] * x + H[1] * y + H[2]) / w, v: (H[3] * x + H[4] * y + H[5]) / w };
+  }
+  function dentroDePared(uv, margen = 0.02) {
+    return !!uv && uv.u >= -margen && uv.u <= 1 + margen && uv.v >= -margen && uv.v <= 1 + margen;
+  }
+  var SupresorEstatico = class {
+    constructor({ radio = 14, minMuestras = 5, minSegundos = 0.25 } = {}) {
+      this.radio = radio;
+      this.minMuestras = minMuestras;
+      this.minSegundos = minSegundos;
+      this.clusters = [];
+    }
+    reiniciar() {
+      this.clusters = [];
+    }
+    /** true = ignorar esta detección. El mismo instante no cuenta dos veces (modelo + color). */
+    observar(det, t) {
+      if (!det || !Number.isFinite(det.x) || !Number.isFinite(det.y) || !Number.isFinite(t)) return false;
+      let c = null, mejor = this.radio;
+      for (const k of this.clusters) {
+        const d = Math.hypot(det.x - k.x, det.y - k.y);
+        if (d <= mejor) {
+          mejor = d;
+          c = k;
+        }
+      }
+      if (!c) {
+        this.clusters.push({ x: det.x, y: det.y, n: 1, t0: t, t1: t });
+        if (this.clusters.length > 24) this.clusters.shift();
+        return false;
+      }
+      if (c.t1 !== t) {
+        c.n += 1;
+        c.t1 = t;
+        c.x = c.x * 0.85 + det.x * 0.15;
+        c.y = c.y * 0.85 + det.y * 0.15;
+      }
+      return c.n >= this.minMuestras && c.t1 - c.t0 >= this.minSegundos;
+    }
+  };
+  var SeguidorPelotaPared = class {
+    constructor({ maxHueco = 0.35, puertaBase = 48 } = {}) {
+      this.maxHueco = maxHueco;
+      this.puertaBase = puertaBase;
+      this.p = null;
+      this.prevCands = null;
+    }
+    reiniciar() {
+      this.p = null;
+      this.prevCands = null;
+    }
+    prediccion(t) {
+      if (!this.p) return null;
+      const dt = t - this.p.t;
+      return { x: this.p.x + this.p.vx * dt, y: this.p.y + this.p.vy * dt };
+    }
+    elegirInicial(cands) {
+      if (!this.prevCands?.length) return cands.reduce((a, b) => (b.score ?? 0) >= (a.score ?? 0) ? b : a);
+      let ini = cands[0], mejor = -1;
+      for (const c of cands) {
+        let minD = Infinity;
+        for (const p of this.prevCands) minD = Math.min(minD, Math.hypot(c.x - p.x, c.y - p.y));
+        if (minD > mejor) {
+          mejor = minD;
+          ini = c;
+        }
+      }
+      return ini;
+    }
+    actualizar(cands, t) {
+      const lista = cands || [];
+      if (this.p && lista.length) {
+        const vel = Math.hypot(this.p.vx, this.p.vy);
+        const hayLejos = lista.some((c) => Math.hypot(c.x - this.p.x, c.y - this.p.y) > this.puertaBase);
+        if (this.p.n >= 4 && vel < 40 && hayLejos) this.p = null;
+      }
+      if (this.p) {
+        const dt = Math.max(1e-3, t - this.p.t);
+        const pred = this.prediccion(t);
+        const puerta = Math.min(85, this.puertaBase + Math.hypot(this.p.vx, this.p.vy) * dt);
+        let mejor = null, dMejor = Infinity;
+        for (const c of lista) {
+          const d = Math.hypot(c.x - pred.x, c.y - pred.y);
+          if (d < puerta && d < dMejor) {
+            mejor = c;
+            dMejor = d;
+          }
+        }
+        if (mejor) {
+          const a = 0.65, b = 0.4;
+          const rx = mejor.x - pred.x, ry = mejor.y - pred.y;
+          this.p = {
+            x: pred.x + a * rx,
+            y: pred.y + a * ry,
+            vx: this.p.vx + b * rx / dt,
+            vy: this.p.vy + b * ry / dt,
+            t,
+            tMedida: t,
+            w: mejor.w,
+            h: mejor.h,
+            n: this.p.n + 1
+          };
+          this.prevCands = lista;
+          return { x: mejor.x, y: mejor.y, w: mejor.w, h: mejor.h, score: mejor.score ?? 0, origen: mejor.origen || "modelo" };
+        }
+        const hueco = t - this.p.tMedida;
+        this.prevCands = lista;
+        if (this.p.n < 2 || hueco > this.maxHueco) {
+          this.p = null;
+          return null;
+        }
+        this.p = { ...this.p, x: pred.x, y: pred.y, t };
+        return { x: pred.x, y: pred.y, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" };
+      }
+      if (!lista.length) {
+        this.prevCands = lista;
+        return null;
+      }
+      const ini = this.elegirInicial(lista);
+      this.prevCands = lista;
+      this.p = { x: ini.x, y: ini.y, vx: 0, vy: 0, t, tMedida: t, w: ini.w, h: ini.h, n: 1 };
+      return { x: ini.x, y: ini.y, w: ini.w, h: ini.h, score: ini.score ?? 0, origen: ini.origen || "modelo" };
+    }
+  };
+  function tipoPorMano(mano, aLaDerecha) {
+    switch (mano) {
+      case "diestro":
+        return aLaDerecha ? "derecha" : "reves";
+      case "zurdo":
+        return aLaDerecha ? "reves" : "derecha";
+      default:
+        return "indeterminado";
+    }
+  }
+  function clasificarLado({ xPelota, hombroI, hombroD, nariz = null, mano = "diestro", tronco = null } = {}) {
+    if (!hombroI || !hombroD || !Number.isFinite(xPelota) || !Number.isFinite(hombroI.x) || !Number.isFinite(hombroD.x))
+      return { tipo: "indeterminado", fiable: false, miraACamara: false };
+    const medio = (hombroI.x + hombroD.x) / 2;
+    const ancho = Math.abs(hombroD.x - hombroI.x);
+    let miraACamara = false;
+    if (nariz && Number.isFinite(nariz.z) && Number.isFinite(hombroI.z) && Number.isFinite(hombroD.z)) {
+      const zH = (hombroI.z + hombroD.z) / 2;
+      miraACamara = nariz.z < zH - 1e-3;
+    }
+    let delta = xPelota - medio;
+    if (miraACamara) delta = -delta;
+    const margen = Math.max(ancho * 0.08, 1e-6);
+    if (Math.abs(delta) <= margen) return { tipo: "indeterminado", fiable: false, miraACamara };
+    const tipo = tipoPorMano(mano, delta > 0);
+    const deLado = tronco != null && tronco > 0 && ancho < 0.35 * tronco;
+    return { tipo, fiable: tipo !== "indeterminado" && !deLado, miraACamara };
+  }
+  function velocidadSalida({
+    distanciaM,
+    t0,
+    t1,
+    x0 = 0,
+    y0 = 0,
+    x1 = 0,
+    y1 = 0,
+    tam0 = 0,
+    tam1 = 0,
+    diametro = DIAMETRO_PELOTA_M
+  } = {}) {
+    const dt = t1 - t0;
+    if (!(distanciaM > 0) || !(dt > 0) || !Number.isFinite(dt))
+      return { kmh: NaN, ms: NaN, caminoM: NaN, dt: dt || 0, dImagenM: 0 };
+    let dImagenM = 0;
+    const tam = tam0 > 1 && tam1 > 1 ? (tam0 + tam1) / 2 : 0;
+    if (tam > 0) dImagenM = Math.hypot((x1 ?? 0) - (x0 ?? 0), (y1 ?? 0) - (y0 ?? 0)) * (diametro / tam);
+    if (dImagenM > distanciaM) dImagenM = distanciaM;
+    const caminoM = Math.hypot(distanciaM, dImagenM);
+    const ms = caminoM / dt;
+    return { kmh: ms * 3.6, ms, caminoM, dt, dImagenM };
+  }
+  function mediana3(a) {
+    const o = a.slice();
+    for (let i = 1; i < a.length - 1; i++) {
+      const t = [a[i - 1], a[i], a[i + 1]].sort((x, y) => x - y);
+      o[i] = t[1];
+    }
+    return o;
+  }
+  function localesMax(score, ok) {
+    const out = [];
+    const n = score.length;
+    let i = 0;
+    while (i < n) {
+      let j = i;
+      while (j + 1 < n && score[j + 1] === score[i]) j++;
+      const prev = i === 0 ? -Infinity : score[i - 1];
+      const next = j === n - 1 ? -Infinity : score[j + 1];
+      if (score[i] > prev && score[i] > next && ok(j)) out.push(j);
+      i = j + 1;
+    }
+    return out;
+  }
+  function extraerGolpes(muestras, {
+    alto = 0,
+    distanciaM = 0,
+    mano = "diestro",
+    homografia = null,
+    minVuelo = 0.08,
+    maxVuelo = 1.5,
+    caidaTamano = 0.85
+  } = {}) {
+    const crudas = (muestras || []).filter((m) => m && Number.isFinite(m.t) && Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.tam) && m.tam > 0).slice().sort((a, b) => a.t - b.t);
+    if (crudas.length < 4) return [];
+    const tamS = mediana3(crudas.map((m) => m.tam));
+    const yS = mediana3(crudas.map((m) => m.y));
+    const maxTam = Math.max(...tamS);
+    const minTam = Math.min(...tamS);
+    if (!(maxTam > minTam * 1.25)) return [];
+    const Himg = alto > 0 ? alto : Math.max(...yS, 1);
+    const sR = tamS.map((tam, i) => tam / maxTam + 0.35 * (yS[i] / Himg));
+    const sP = tamS.map((tam, i) => 1 - tam / maxTam + 0.35 * (1 - yS[i] / Himg));
+    const raquetas = localesMax(sR, (i) => tamS[i] >= maxTam * 0.6);
+    const paredes = localesMax(sP, (i) => tamS[i] <= maxTam * 0.8);
+    const eventos = [
+      ...raquetas.map((i) => ({ i, clase: "raqueta" })),
+      ...paredes.map((i) => ({ i, clase: "pared" }))
+    ].sort((a, b) => a.i - b.i || (a.clase === "raqueta" ? -1 : 1));
+    const golpes = [];
+    let esperando = "raqueta";
+    let abierto = null;
+    for (const e of eventos) {
+      if (e.clase === "raqueta" && esperando === "raqueta") {
+        abierto = e;
+        esperando = "pared";
+      } else if (e.clase === "raqueta" && esperando === "pared") {
+        if (!abierto || sR[e.i] > sR[abierto.i]) abierto = e;
+      } else if (e.clase === "pared" && esperando === "pared" && abierto) {
+        const a = crudas[abierto.i], b = crudas[e.i];
+        const dt = b.t - a.t;
+        if (dt < minVuelo) continue;
+        if (dt > maxVuelo) {
+          esperando = "raqueta";
+          abierto = null;
+          continue;
+        }
+        if (!(tamS[e.i] < tamS[abierto.i] * caidaTamano)) continue;
+        const lado = clasificarLado({
+          xPelota: a.x,
+          hombroI: a.hombroI,
+          hombroD: a.hombroD,
+          nariz: a.nariz,
+          mano,
+          tronco: a.tronco
+        });
+        const vel = velocidadSalida({
+          distanciaM,
+          t0: a.t,
+          t1: b.t,
+          x0: a.x,
+          y0: a.y,
+          x1: b.x,
+          y1: b.y,
+          tam0: a.tam,
+          tam1: b.tam
+        });
+        const uv = homografia ? aplicarHomografia(homografia, b.x, b.y) : null;
+        golpes.push({
+          numero: golpes.length + 1,
+          tipo: lado.tipo,
+          fiableLado: lado.fiable,
+          tContacto: a.t,
+          tImpacto: b.t,
+          frameContacto: a.frame ?? null,
+          frameImpacto: b.frame ?? null,
+          xContacto: a.x,
+          yContacto: a.y,
+          tamContacto: a.tam,
+          xImpacto: b.x,
+          yImpacto: b.y,
+          tamImpacto: b.tam,
+          velocidadKmh: vel.kmh,
+          impacto: uv,
+          dentro: dentroDePared(uv, 0.08)
+        });
+        esperando = "raqueta";
+        abierto = null;
+      }
+    }
+    return golpes;
+  }
+  function resumenPared(golpes) {
+    const lista = golpes || [];
+    const fin = (g) => Number.isFinite(g.velocidadKmh);
+    const de = (tipo) => lista.filter((g) => g.tipo === tipo);
+    const media = (arr) => {
+      const v = arr.filter(fin);
+      return v.length ? v.reduce((s, g) => s + g.velocidadKmh, 0) / v.length : null;
+    };
+    const vels = lista.filter(fin).map((g) => g.velocidadKmh);
+    return {
+      golpes: lista.length,
+      derechas: de("derecha").length,
+      reveses: de("reves").length,
+      indeterminados: de("indeterminado").length,
+      velocidadActual: vels.length ? vels[vels.length - 1] : null,
+      pico: vels.length ? Math.max(...vels) : null,
+      promedioDerecha: media(de("derecha")),
+      promedioReves: media(de("reves"))
+    };
+  }
+  function colorVelocidad(kmh) {
+    if (!Number.isFinite(kmh)) return "#64748b";
+    if (kmh < 45) return "#38bdf8";
+    if (kmh < 60) return "#4ade80";
+    if (kmh < 75) return "#facc15";
+    if (kmh < 95) return "#fb923c";
+    return "#ef4444";
+  }
+  var fmtKmh = (v) => v == null || !Number.isFinite(v) ? "\u2013" : new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.round(v));
+  function htmlTablero(resumen, { cuadro = 0, total = 0, terminado = false, distancia = null } = {}) {
+    const r = resumen || resumenPared([]);
+    const aviso = r.golpes ? "" : `<p class="vacio">${terminado ? "No separ\xE9 golpes. Revisa que la pelota se vea amarilla y en movimiento, que las 4 esquinas rodeen la pared y que los fps sean los del video." : "Cuando el an\xE1lisis avance, aqu\xED aparecen los golpes, la velocidad estimada y el mapa de la pared."}</p>`;
+    const sinLado = r.indeterminados ? `<small>sin lado: ${r.indeterminados} (no se ve\xEDan los hombros)</small>` : "";
+    const dist2 = Number.isFinite(distancia) ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(distancia)} m` : "\u2013";
+    return `<h3>Pr\xE1ctica contra la pared <small>estimaci\xF3n de la c\xE1mara \xB7 distancia ${dist2} \xB7 cuadro ${cuadro} / ${total || "\u2013"}</small></h3>
+    <div class="tablero">
+      <div class="kpi"><h4>golpes</h4><div class="grande">${r.golpes}</div></div>
+      <div class="kpi"><h4>derecha / rev\xE9s</h4><div class="grande">${r.derechas} / ${r.reveses}</div>${sinLado}</div>
+      <div class="kpi"><h4>velocidad del golpe</h4><div class="grande">${fmtKmh(r.velocidadActual)} <span>km/h</span></div>
+        <small>estimaci\xF3n de la c\xE1mara</small>
+        <small>pico: ${fmtKmh(r.pico)} km/h</small>
+        <small>promedio derecha: ${fmtKmh(r.promedioDerecha)} km/h</small>
+        <small>promedio rev\xE9s: ${fmtKmh(r.promedioReves)} km/h</small>
+      </div>
+      <div class="kpi hist"><h4>historial de velocidad</h4><canvas id="graficaPared" class="grafica-pared"></canvas><small>cada barra es un golpe \xB7 el color sigue la velocidad estimada${r.pico != null ? ` \xB7 m\xE1x ${fmtKmh(r.pico)} km/h` : ""}</small></div>
+      <div class="kpi mapa"><h4>ubicaci\xF3n en la pared</h4><canvas id="mapaPared" class="grafica-pared"></canvas><small>el rect\xE1ngulo es la pared que marcaste</small></div>
+    </div>
+    ${aviso}
+    <p class="fuente">Las velocidades no son un radar: salen de la distancia que mediste y de cu\xE1nto se movi\xF3 la pelota en la imagen entre el golpe y la pared, con el tiempo de los cuadros. Sirven para comparar tus golpes en este video.</p>`;
+  }
+  function prepararLienzo(canvas, anchoCss, altoCss) {
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const W = canvas.clientWidth || anchoCss;
+    const H = canvas.clientHeight || altoCss;
+    canvas.width = Math.max(1, Math.round(W * dpr));
+    canvas.height = Math.max(1, Math.round(H * dpr));
+    const c = canvas.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { c, W, H };
+  }
+  function dibujarBarrasVelocidad(canvas, golpes) {
+    if (!canvas?.getContext) return;
+    const { c, W, H } = prepararLienzo(canvas, 420, 140);
+    c.clearRect(0, 0, W, H);
+    const lista = golpes || [];
+    if (!lista.length) {
+      c.fillStyle = "#94a3b8";
+      c.font = "13px system-ui";
+      c.fillText("Todav\xEDa no hay golpes.", 8, H / 2);
+      return;
+    }
+    const vals = lista.map((g) => Number.isFinite(g.velocidadKmh) ? g.velocidadKmh : 0);
+    const hi = Math.max(50, ...vals) * 1.1;
+    const m = { l: 36, r: 8, t: 8, b: 22 };
+    c.strokeStyle = "#334155";
+    c.fillStyle = "#94a3b8";
+    c.font = "11px system-ui";
+    for (let k = 0; k <= 2; k++) {
+      const v = hi * k / 2, y = m.t + (hi - v) * (H - m.t - m.b) / hi;
+      c.beginPath();
+      c.moveTo(m.l, y);
+      c.lineTo(W - m.r, y);
+      c.stroke();
+      c.fillText(String(Math.round(v)), 2, y + 4);
+    }
+    const hueco = (W - m.l - m.r) / lista.length;
+    const bw = Math.max(2, hueco * 0.72);
+    lista.forEach((g, i) => {
+      const v = Number.isFinite(g.velocidadKmh) ? g.velocidadKmh : 0;
+      const h = v / hi * (H - m.t - m.b);
+      const x = m.l + i * hueco + (hueco - bw) / 2;
+      const y = H - m.b - h;
+      c.fillStyle = colorVelocidad(v);
+      c.fillRect(x, y, bw, h);
+      if (lista.length <= 16) {
+        c.fillStyle = "#94a3b8";
+        c.fillText(String(g.numero ?? i + 1), x, H - 6);
+      }
+    });
+  }
+  function dibujarMapaImpactos(canvas, golpes) {
+    if (!canvas?.getContext) return;
+    const { c, W, H } = prepararLienzo(canvas, 280, 140);
+    c.clearRect(0, 0, W, H);
+    const m = 16;
+    c.strokeStyle = "#facc15";
+    c.lineWidth = 2;
+    c.strokeRect(m, m, W - 2 * m, H - 2 * m);
+    c.fillStyle = "#94a3b8";
+    c.font = "11px system-ui";
+    c.fillText("arriba", m, 12);
+    const lista = (golpes || []).filter((g) => g.impacto && Number.isFinite(g.impacto.u) && Number.isFinite(g.impacto.v));
+    if (!lista.length) {
+      c.fillStyle = "#64748b";
+      c.fillText("sin impactos en la pared", m, H / 2);
+      return;
+    }
+    const rw = W - 2 * m, rh = H - 2 * m;
+    for (const g of lista) {
+      const x = m + Math.max(0, Math.min(1, g.impacto.u)) * rw;
+      const y = m + Math.max(0, Math.min(1, g.impacto.v)) * rh;
+      c.beginPath();
+      c.fillStyle = g.tipo === "reves" ? "#38bdf8" : g.tipo === "derecha" ? "#facc15" : "#e2e8f0";
+      c.arc(x, y, 9, 0, 7);
+      c.fill();
+      c.fillStyle = "#0f172a";
+      c.font = "700 11px system-ui";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(String(g.numero), x, y + 0.5);
+      c.textAlign = "left";
+      c.textBaseline = "alphabetic";
+    }
+  }
+  function poseEnPixeles(pose, W, H) {
+    if (!pose) return { hombroI: null, hombroD: null, nariz: null, tronco: null };
+    const P = (i) => pose[i] ? { x: pose[i].x * W, y: pose[i].y * H, z: pose[i].z ?? 0, visibility: pose[i].visibility ?? 1 } : null;
+    const hombroI = P(L.hombroI), hombroD = P(L.hombroD), nariz = P(L.nariz);
+    const caderaI = P(L.caderaI), caderaD = P(L.caderaD);
+    let tronco = null;
+    if (hombroI && hombroD && caderaI && caderaD) {
+      const hx = (hombroI.x + hombroD.x) / 2, hy = (hombroI.y + hombroD.y) / 2;
+      const cx = (caderaI.x + caderaD.x) / 2, cy = (caderaI.y + caderaD.y) / 2;
+      tronco = Math.hypot(hx - cx, hy - cy);
+    }
+    const visible3 = (p) => p && (p.visibility ?? 1) >= 0.3;
+    return {
+      hombroI: visible3(hombroI) ? hombroI : null,
+      hombroD: visible3(hombroD) ? hombroD : null,
+      nariz: visible3(nariz) ? nariz : null,
+      tronco
+    };
+  }
+
   // src/detectores.js
   var VER = "1.2.3";
   var CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
@@ -805,19 +1345,19 @@
       const puerta = 2.5 * escala;
       if (this.p) {
         const dt = Math.max(1e-3, t - this.p.t);
-        const px2 = this.p.x + this.p.vx * dt, py = this.p.y + this.p.vy * dt;
-        if (med && Math.hypot(med.x - px2, med.y - py) < puerta) {
-          const rx = med.x - px2, ry = med.y - py, a = 0.75, b = 0.35;
-          this.p = { x: px2 + a * rx, y: py + a * ry, vx: this.p.vx + b * rx / dt, vy: this.p.vy + b * ry / dt, t, w: med.w, h: med.h, perdidos: 0, n: this.p.n + 1 };
+        const px = this.p.x + this.p.vx * dt, py = this.p.y + this.p.vy * dt;
+        if (med && Math.hypot(med.x - px, med.y - py) < puerta) {
+          const rx = med.x - px, ry = med.y - py, a = 0.75, b = 0.35;
+          this.p = { x: px + a * rx, y: py + a * ry, vx: this.p.vx + b * rx / dt, vy: this.p.vy + b * ry / dt, t, w: med.w, h: med.h, perdidos: 0, n: this.p.n + 1 };
           return med;
         }
-        this.p = { ...this.p, x: px2, y: py, t, perdidos: this.p.perdidos + 1 };
+        this.p = { ...this.p, x: px, y: py, t, perdidos: this.p.perdidos + 1 };
         const confirmada = this.p.n >= 2 && this.p.perdidos <= maxPerdidos;
         if (!med) {
           if (this.p.perdidos > maxPerdidos) this.p = null;
-          return confirmada ? { x: px2, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" } : null;
+          return confirmada ? { x: px, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" } : null;
         }
-        if (this.p.n >= 3 && this.p.perdidos <= 2) return { x: px2, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" };
+        if (this.p.n >= 3 && this.p.perdidos <= 2) return { x: px, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" };
       }
       if (med) {
         this.p = { x: med.x, y: med.y, vx: 0, vy: 0, t, w: med.w, h: med.h, perdidos: 0, n: 1 };
@@ -863,6 +1403,9 @@
       this.seguidorRaqueta = new SeguidorRaqueta();
       this.raquetasCand = [];
       this.grisAnterior = null;
+      this.modoPared = false;
+      this.seguidorPared = new SeguidorPelotaPared();
+      this.supresor = new SupresorEstatico();
     }
     async iniciar(progreso = () => {
     }) {
@@ -917,6 +1460,13 @@
       this.lienzoCabeza = document.createElement("canvas");
       this.lienzoCompleto = document.createElement("canvas");
       progreso(`Listo (${f.origen}, pose ${this.delegado}, objetos ${this.delegadoObjetos})`);
+    }
+    /** El modo pared mira el cuadro completo en cada frame y olvida el seguimiento anterior. */
+    reiniciarPared() {
+      this.modoPared = true;
+      this.seguidorPared.reiniciar();
+      this.supresor.reiniciar();
+      this.grisAnterior = null;
     }
     /** Recorta un cuadrado de la fuente en un lienzo. Devuelve {lienzo, x0, y0, k} (k = px fuente por px recorte). */
     recortar(lienzo2, fuente, cx, cy, lado, W, H, salida) {
@@ -982,8 +1532,9 @@
         if (caja?.origen === "recorte") this.rostrosPorRecorte = (this.rostrosPorRecorte ?? 0) + 1;
         this.ultimoRostro = this.suavRostro.actualizar(caja);
       }
-      let pelotaMed = null, raqueta = null;
-      if (this.cuadro % this.op.objetosCadaN === 0) {
+      let pelotaMed = null, raqueta = null, listaCruda = [];
+      const cada = this.modoPared ? 1 : Math.max(1, this.op.objetosCadaN | 0);
+      if (this.cuadro % cada === 0) {
         this.corridasObjetos++;
         const usarRoi = this.op.roiObjetos !== false && pose && muneca;
         const lista = [];
@@ -1014,11 +1565,12 @@
           volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo (recorte)");
           raquetaEnRecorte = lista.some((o) => o.clase === "tennis racket" && o.score >= o.min);
         });
-        if (!usarRoi || !raquetaEnRecorte || this.corridasObjetos % 4 === 0) correr(() => {
+        if (this.modoPared || !usarRoi || !raquetaEnRecorte || this.corridasObjetos % 4 === 0) correr(() => {
           const mapa = this.prepararCompleto(fuente, W, H);
           volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo");
         });
         this.ultimosObjetos = lista.filter((o) => o.score >= o.min);
+        listaCruda = lista;
         this.raquetasCand = lista.filter((o) => o.clase === "tennis racket");
         if (this.ultimosObjetos.some((o) => o.clase === "sports ball")) this.corridasConPelota = (this.corridasConPelota ?? 0) + 1;
         if (this.ultimosObjetos.some((o) => o.clase === "tennis racket")) this.corridasConRaqueta = (this.corridasConRaqueta ?? 0) + 1;
@@ -1041,6 +1593,10 @@
         if (raqueta && !this.objetosFrescos && muneca && this.munecaObjetos) raqueta = { ...raqueta, x: raqueta.x + muneca.x - this.munecaObjetos.x, y: raqueta.y + muneca.y - this.munecaObjetos.y };
         if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
       }
+      if (this.modoPared) {
+        const elegida = this.elegirPelotaPared(listaCruda, fuente, W, H, t, tronco, muneca);
+        return { pose, mundo, rostros: this.ultimoRostro, pelota: elegida.pelota, pelotaMedida: elegida.medida, raqueta, W, H };
+      }
       if (pelotaMed && !this.objetosFrescos) pelotaMed = null;
       if (pelotaMed) pelotaMed = { x: pelotaMed.x, y: pelotaMed.y, w: pelotaMed.w, h: pelotaMed.h, score: pelotaMed.score, origen: pelotaMed.origen };
       if (!pelotaMed && this.op.pelotaPorColor && this.cuadro % 2 === 0) pelotaMed = this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
@@ -1048,31 +1604,50 @@
       const pelota = this.op.seguirPelota !== false ? this.seguidor.actualizar(pelotaMed, t, tronco ?? 100) : pelotaMed;
       return { pose, mundo, rostros: this.ultimoRostro, pelota, pelotaMedida: !!pelotaMed, raqueta, W, H };
     }
+    /** Candidatos de pelota en todo el cuadro, sin logos quietos, con un seguidor que tolera huecos. */
+    elegirPelotaPared(lista, fuente, W, H, t, tronco, muneca) {
+      const cands = [];
+      if (this.objetosFrescos) {
+        const umbral = Math.min(this.op.umbralObjetos ?? 0.22, 0.15);
+        for (const o of lista) {
+          if (o.clase !== "sports ball" || !(o.score >= umbral)) continue;
+          const tam = (o.w + o.h) / 2;
+          if (!(tam >= 2) || tam > Math.min(W, H) * 0.28) continue;
+          if (this.supresor.observar(o, t)) continue;
+          cands.push(o);
+        }
+      }
+      const color = this.op.pelotaPorColor === false ? null : this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
+      if (color && !this.supresor.observar(color, t)) cands.push(color);
+      const pelota = this.seguidorPared.actualizar(cands, t);
+      return { pelota, medida: !!(pelota && pelota.origen !== "seguida") };
+    }
     /** Respaldo: mancha amarilla-verde (pelota de tenis) QUE SE MUEVE, buscada cerca de la muñeca o de donde
      *  el seguidor espera la pelota. Exigir movimiento evita confundirla con ropa o carteles amarillos. */
     pelotaPorColor(fuente, W, H, t, tronco, muneca, soloActualizar = false) {
-      const w = 192, h = Math.round(H / W * w) || 108;
+      const w = this.modoPared ? 480 : 192, h = Math.round(H / W * w) || 108;
       const c = this.lienzoColor;
       c.width = w;
       c.height = h;
       const ctx2 = c.getContext("2d", { willReadFrequently: true });
       ctx2.drawImage(fuente, 0, 0, w, h);
-      const px2 = ctx2.getImageData(0, 0, w, h).data;
+      const px = ctx2.getImageData(0, 0, w, h).data;
       const gris = new Uint8Array(w * h);
-      for (let i = 0, p = 0; i < px2.length; i += 4, p++) gris[p] = px2[i] * 77 + px2[i + 1] * 150 + px2[i + 2] * 29 >> 8;
+      for (let i = 0, p = 0; i < px.length; i += 4, p++) gris[p] = px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29 >> 8;
       const prev = this.grisAnterior && this.grisAnterior.length === gris.length ? this.grisAnterior : null;
       this.grisAnterior = gris;
       if (soloActualizar || !prev) return null;
       const k = W / w;
-      const pred = this.seguidor.prediccion(t), centro = pred ?? muneca;
-      const radio = tronco ? (pred ? 1.5 : 3) * tronco / k : Infinity;
+      const pred = (this.modoPared ? this.seguidorPared : this.seguidor).prediccion(t);
+      const centro = this.modoPared ? pred : pred ?? muneca;
+      const radio = this.modoPared ? centro ? Math.max(w, h) * 0.5 : Infinity : tronco ? (pred ? 1.5 : 3) * tronco / k : Infinity;
       const x0 = centro ? Math.max(0, Math.floor(centro.x / k - radio)) : 0, x1 = centro ? Math.min(w - 1, Math.ceil(centro.x / k + radio)) : w - 1;
       const y0 = centro ? Math.max(0, Math.floor(centro.y / k - radio)) : 0, y1 = centro ? Math.min(h - 1, Math.ceil(centro.y / k + radio)) : h - 1;
       let sx = 0, sy = 0, n = 0, minx = w, maxx = 0, miny = h, maxy = 0;
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
         const p = y * w + x, i = p * 4;
-        if (Math.abs(gris[p] - prev[p]) < 18) continue;
-        const r = px2[i], g = px2[i + 1], b = px2[i + 2];
+        if (Math.abs(gris[p] - prev[p]) < (this.modoPared ? 12 : 18)) continue;
+        const r = px[i], g = px[i + 1], b = px[i + 2];
         const max = Math.max(r, g, b), min = Math.min(r, g, b);
         if (max < 110 || max - min < 70) continue;
         let hue;
@@ -1090,52 +1665,13 @@
         miny = Math.min(miny, y);
         maxy = Math.max(maxy, y);
       }
-      if (n < 2 || n > 80) return null;
+      const topeN = this.modoPared ? 2500 : 80, topeCaja = this.modoPared ? 80 : 12;
+      if (n < 2 || n > topeN) return null;
       const bw = maxx - minx + 1, bh = maxy - miny + 1;
-      if (bw > 12 || bh > 12 || n / (bw * bh) < 0.3) return null;
+      if (bw > topeCaja || bh > topeCaja || n / (bw * bh) < 0.3) return null;
       return { x: sx / n * k, y: sy / n * k, w: bw * k, h: bh * k, score: 0.3, origen: "color" };
     }
   };
-
-  // src/geometria.js
-  var L = {
-    // índices de MediaPipe Pose (33 puntos)
-    nariz: 0,
-    ojoI: 2,
-    ojoD: 5,
-    orejaI: 7,
-    orejaD: 8,
-    hombroI: 11,
-    hombroD: 12,
-    codoI: 13,
-    codoD: 14,
-    munecaI: 15,
-    munecaD: 16,
-    caderaI: 23,
-    caderaD: 24,
-    rodillaI: 25,
-    rodillaD: 26,
-    tobilloI: 27,
-    tobilloD: 28
-  };
-  var sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: (a.z ?? 0) - (b.z ?? 0) });
-  var mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z ?? 0) + (b.z ?? 0)) / 2 });
-  var norma = (v) => Math.hypot(v.x, v.y, v.z ?? 0);
-  var norma2 = (v) => Math.hypot(v.x, v.y);
-  var dot = (a, b) => a.x * b.x + a.y * b.y + (a.z ?? 0) * (b.z ?? 0);
-  var grados2 = (r) => r * 180 / Math.PI;
-  function angulo3(a, b, c) {
-    const u = sub(a, b), v = sub(c, b);
-    const d = norma(u) * norma(v);
-    if (!d) return NaN;
-    return grados2(Math.acos(Math.max(-1, Math.min(1, dot(u, v) / d))));
-  }
-  function anguloHorizontal(a, b) {
-    return grados2(Math.atan2(b.z - a.z, b.x - a.x));
-  }
-  function envolver(d) {
-    return ((d + 180) % 360 + 360) % 360 - 180;
-  }
 
   // src/biomecanica.js
   function lados(mano) {
@@ -1159,12 +1695,12 @@
     const { pose, mundo, W, H, pelota, raqueta } = det;
     if (!pose || !mundo) return null;
     const s = lados(mano);
-    const px2 = (i) => ({ x: pose[i].x * W, y: pose[i].y * H, visibility: pose[i].visibility });
-    const caderaC = mid(px2(L.caderaI), px2(L.caderaD));
-    const hombroC = mid(px2(L.hombroI), px2(L.hombroD));
+    const px = (i) => ({ x: pose[i].x * W, y: pose[i].y * H, visibility: pose[i].visibility });
+    const caderaC = mid(px(L.caderaI), px(L.caderaD));
+    const hombroC = mid(px(L.hombroI), px(L.hombroD));
     const tronco = norma2(sub(hombroC, caderaC));
     if (!(tronco > 5)) return null;
-    const muneca = px2(s.muneca);
+    const muneca = px(s.muneca);
     const rel = { x: (muneca.x - caderaC.x) / tronco, y: (muneca.y - caderaC.y) / tronco };
     const m = (i) => mundo[i];
     const cadMundo = mid(m(L.caderaI), m(L.caderaD));
@@ -1173,7 +1709,7 @@
     const mu = m(s.muneca);
     const ladoDom = ((mu.x - cadMundo.x) * ejeCadera.x + (mu.z - cadMundo.z) * ejeCadera.z) / nEje;
     const angHombros = anguloHorizontal(m(L.hombroI), m(L.hombroD));
-    const munecaNo = px2(s.munecaNo), hombroDomPx = px2(s.hombro), hombroNoPx = px2(s.hombroNo), nariz = px2(L.nariz);
+    const munecaNo = px(s.munecaNo), hombroDomPx = px(s.hombro), hombroNoPx = px(s.hombroNo), nariz = px(L.nariz);
     const hD = m(s.hombro), hN = m(s.hombroNo);
     const inclinacionHombros = Math.atan2(hN.y - hD.y, Math.hypot(hN.x - hD.x, hN.z - hD.z)) * 180 / Math.PI;
     const angCadera = anguloHorizontal(m(L.caderaI), m(L.caderaD));
@@ -1546,12 +2082,12 @@
     constructor() {
       this.estela = [];
     }
-    dibujar(ctx2, fuente, det, f, fase, vis4, mano) {
+    dibujar(ctx2, fuente, det, f, fase, vis2, mano) {
       const W = det.W, H = det.H;
       ctx2.drawImage(fuente, 0, 0, W, H);
       const k = Math.max(0.55, W / 640);
       const pose = det.pose;
-      if (vis4.rostro) {
+      if (vis2.rostro) {
         ctx2.strokeStyle = "#22d3ee";
         ctx2.lineWidth = 2 * k;
         for (const b of det.rostros) {
@@ -1568,7 +2104,7 @@
           etiqueta(ctx2, "rostro (pose)", cx - r, cy - r - 4 * k, "#22d3ee", k);
         }
       }
-      if (pose && vis4.esqueleto) {
+      if (pose && vis2.esqueleto) {
         const s = lados(mano);
         const brazo = /* @__PURE__ */ new Set([s.hombro, s.codo, s.muneca]);
         const col = COLOR_FASE[fase] || "#e2e8f0";
@@ -1591,7 +2127,7 @@
           ctx2.arc(p.x * W, p.y * H, 3 * k, 0, 7);
           ctx2.fill();
         }
-        if (f && vis4.angulos) {
+        if (f && vis2.angulos) {
           const t = (i, txt) => {
             const p = pose[i];
             etiqueta(ctx2, txt, p.x * W + 8 * k, p.y * H, "#fef08a", k);
@@ -1611,7 +2147,7 @@
         this.estela.forEach((p, i) => i ? ctx2.lineTo(p.x, p.y) : ctx2.moveTo(p.x, p.y));
         ctx2.stroke();
       }
-      if (det.raqueta && vis4.raqueta) {
+      if (det.raqueta && vis2.raqueta) {
         const r = det.raqueta, seguida = r.origen === "seguida";
         ctx2.strokeStyle = "#f472b6";
         ctx2.lineWidth = 3 * k;
@@ -1641,7 +2177,7 @@
         }
         etiqueta(ctx2, txt, r.x - r.w / 2, r.y - r.h / 2 - 4 * k, "#f472b6", k);
       }
-      if (det.pelota && vis4.pelota) {
+      if (det.pelota && vis2.pelota) {
         const p = det.pelota;
         ctx2.strokeStyle = "#a3e635";
         ctx2.lineWidth = 3 * k;
@@ -1999,752 +2535,6 @@
     ctx2.restore();
   }
 
-  // src/escala.js
-  var LARGO_RAQUETA_CM = 68.5;
-  var LINEAS_CANCHA = [
-    { clave: "fondo_dobles", nombre: "L\xEDnea de fondo completa (dobles)", cm: 1097 },
-    { clave: "fondo_individual", nombre: "L\xEDnea de fondo entre laterales de individuales", cm: 823 },
-    { clave: "cuadro_saque_ancho", nombre: "Ancho del cuadro de saque", cm: 411.5 },
-    { clave: "red_saque", nombre: "Red \u2192 l\xEDnea de saque", cm: 640 },
-    { clave: "saque_fondo", nombre: "L\xEDnea de saque \u2192 l\xEDnea de fondo", cm: 548.5 },
-    { clave: "pasillo", nombre: "Pasillo de dobles (ancho)", cm: 137 },
-    { clave: "largo_cancha", nombre: "Largo total de la cancha", cm: 2377 }
-  ];
-  var MIN_MUESTRAS_AUTO = 20;
-  var dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  var Calibracion = class _Calibracion {
-    constructor() {
-      this.limpiar();
-    }
-    limpiar() {
-      this.cmPorPx = null;
-      this.fuente = null;
-      this.refCm = null;
-      this.refPx = null;
-      this.puntos = null;
-      this.detalle = "";
-      this.aprox = false;
-    }
-    get ok() {
-      return Number.isFinite(this.cmPorPx) && this.cmPorPx > 0;
-    }
-    /** Dos puntos (px de la imagen) separados `cm` centímetros en la realidad. */
-    desdeDosPuntos(a, b, cm, fuente = "raqueta", detalle = "") {
-      const px2 = dist2(a, b);
-      if (!(px2 >= 8) || !(cm > 0)) throw new Error("Los dos puntos est\xE1n demasiado cerca o la medida no es v\xE1lida.");
-      this.cmPorPx = cm / px2;
-      this.fuente = fuente;
-      this.refCm = cm;
-      this.refPx = px2;
-      this.puntos = [a, b];
-      this.detalle = detalle;
-      this.aprox = false;
-      return this;
-    }
-    /** Largo en px de la raqueta estimado por el detector (ver MuestrasRaqueta). Siempre aproximado. */
-    desdeRaquetaAuto(est, cm = LARGO_RAQUETA_CM) {
-      if (!est || !(est.px > 8) || est.n < MIN_MUESTRAS_AUTO) throw new Error(`Faltan detecciones de la raqueta (hay ${est?.n ?? 0}, se necesitan ${MIN_MUESTRAS_AUTO}).`);
-      this.cmPorPx = cm / est.px;
-      this.fuente = "raqueta-auto";
-      this.refCm = cm;
-      this.refPx = est.px;
-      this.puntos = null;
-      this.detalle = `${est.n} detecciones`;
-      this.aprox = true;
-      return this;
-    }
-    aCm(px2) {
-      return this.ok && Number.isFinite(px2) ? px2 * this.cmPorPx : null;
-    }
-    /**
-     * Texto para una distancia en px. Con calibración: «59 cm» («≈59 cm» si es aproximada).
-     * Sin calibración: relativa al tronco («1,4× tronco»), o null si tampoco hay tronco.
-     */
-    texto(px2, troncoPx2 = null) {
-      if (!Number.isFinite(px2)) return null;
-      if (this.ok) return `${this.aprox ? "\u2248" : ""}${Math.round(px2 * this.cmPorPx)} cm`;
-      if (Number.isFinite(troncoPx2) && troncoPx2 > 10) return `${(px2 / troncoPx2).toFixed(1).replace(".", ",")}\xD7 tronco`;
-      return null;
-    }
-    resumen() {
-      if (!this.ok) return "sin calibrar";
-      const nom = { raqueta: "raqueta", cancha: "l\xEDnea de la cancha", "raqueta-auto": "raqueta detectada (aprox.)" }[this.fuente] ?? this.fuente;
-      return `${nom} \xB7 ${String(+this.refCm.toFixed(1)).replace(".", ",")} cm = ${Math.round(this.refPx)} px`;
-    }
-    aJSON() {
-      return this.ok ? { cmPorPx: this.cmPorPx, fuente: this.fuente, refCm: this.refCm, refPx: this.refPx, puntos: this.puntos, detalle: this.detalle, aprox: this.aprox } : null;
-    }
-    static desdeJSON(o) {
-      const c = new _Calibracion();
-      if (o && o.cmPorPx > 0) Object.assign(c, o);
-      return c;
-    }
-  };
-  var MuestrasRaqueta = class {
-    constructor(max = 300) {
-      this.max = max;
-      this.px = [];
-    }
-    limpiar() {
-      this.px = [];
-    }
-    agregar(r) {
-      if (!r || r.origen === "seguida" || !(r.w > 0) || !(r.h > 0)) return false;
-      this.px.push(Math.hypot(r.w, r.h));
-      if (this.px.length > this.max) this.px.shift();
-      return true;
-    }
-    estimacion() {
-      const n = this.px.length;
-      if (!n) return { px: null, n: 0 };
-      const s = [...this.px].sort((a, b) => a - b);
-      return { px: n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2, n };
-    }
-  };
-  var Suavizador = class {
-    constructor(n = 9) {
-      this.n = n;
-      this.v = /* @__PURE__ */ new Map();
-    }
-    agregar(clave, x) {
-      let a = this.v.get(clave);
-      if (!a) this.v.set(clave, a = []);
-      if (Number.isFinite(x)) {
-        a.push(x);
-        if (a.length > this.n) a.shift();
-      } else if (a.length) a.shift();
-      if (!a.length) return null;
-      const s = [...a].sort((p, q2) => p - q2), m = s.length;
-      return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
-    }
-    limpiar() {
-      this.v.clear();
-    }
-  };
-
-  // src/movil.js
-  var CONEXIONES3 = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [27, 29], [28, 30]];
-  var VIS = 0.4;
-  var vis = (p, m = VIS) => p && (p.visibility ?? 1) >= m;
-  var px = (p, W, H) => ({ x: p.x * W, y: p.y * H });
-  var dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  var COLORES = { objetivo: "#22c55e", hueso: "#facc15", articulacion: "#ef4444", raqueta: "#f59e0b", pelota: "#f472b6", calibracion: "#22d3ee" };
-  function cajaObjetivo(pose, W, H) {
-    if (!pose) return null;
-    const ps = pose.filter((p) => vis(p, 0.3)).map((p) => px(p, W, H));
-    if (ps.length < 8) return null;
-    let x0 = Math.min(...ps.map((p) => p.x)), x1 = Math.max(...ps.map((p) => p.x)), y0 = Math.min(...ps.map((p) => p.y)), y1 = Math.max(...ps.map((p) => p.y));
-    const mx = Math.max(0.12 * (x1 - x0), 0.04 * (y1 - y0)), my = 0.06 * (y1 - y0);
-    x0 = Math.max(0, x0 - mx);
-    x1 = Math.min(W, x1 + mx);
-    y0 = Math.max(0, y0 - 1.6 * my);
-    y1 = Math.min(H, y1 + my);
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }
-  function medidasCuadro(det, mano = "diestro") {
-    const W = det?.W, H = det?.H, pose = det?.pose, s = lados(mano);
-    const out = { brazo: null, pies: null, pelotaRaqueta: null, raqueta: null, tronco: null, anclas: {} };
-    if (pose) {
-      const [h, c, m] = [pose[s.hombro], pose[s.codo], pose[s.muneca]];
-      if (vis(h) && vis(c) && vis(m)) {
-        const [H2, C2, M2] = [h, c, m].map((p) => px(p, W, H));
-        out.brazo = dist3(H2, C2) + dist3(C2, M2);
-        out.anclas.brazo = C2;
-      }
-      const [ti, td] = [pose[L.tobilloI], pose[L.tobilloD]];
-      if (vis(ti) && vis(td)) {
-        const a = px(ti, W, H), b2 = px(td, W, H);
-        out.pies = dist3(a, b2);
-        out.anclas.pies = { x: (a.x + b2.x) / 2, y: Math.max(a.y, b2.y) };
-      }
-      const q2 = [11, 12, 23, 24].map((i) => pose[i]);
-      if (q2.every((p) => vis(p))) {
-        const hs = { x: (q2[0].x + q2[1].x) / 2 * W, y: (q2[0].y + q2[1].y) / 2 * H }, cs = { x: (q2[2].x + q2[3].x) / 2 * W, y: (q2[2].y + q2[3].y) / 2 * H };
-        out.tronco = dist3(hs, cs);
-      }
-    }
-    const r = det?.raqueta, b = det?.pelota;
-    if (r && r.origen !== "seguida" && r.w > 0 && r.h > 0) {
-      out.raqueta = Math.hypot(r.w, r.h);
-      out.anclas.raqueta = { x: r.x + r.w / 2, y: r.y - r.h / 2 };
-    }
-    if (r && b && b.origen !== "seguida") {
-      const dx = Math.max(0, Math.abs(b.x - r.x) - r.w / 2), dy = Math.max(0, Math.abs(b.y - r.y) - r.h / 2);
-      out.pelotaRaqueta = Math.hypot(dx, dy);
-      out.anclas.pelotaRaqueta = { x: b.x, y: b.y };
-    }
-    return out;
-  }
-  function etiqueta2(ctx2, txt, x, y, k, fondo = "#fff", color = "#0f172a") {
-    ctx2.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`;
-    const w = ctx2.measureText(txt).width + 8 * k, h = 15 * k;
-    x = Math.min(Math.max(2, x), ctx2.canvas.width - w - 2);
-    y = Math.min(Math.max(h + 2, y), ctx2.canvas.height - 2);
-    ctx2.fillStyle = fondo;
-    ctx2.globalAlpha = 0.92;
-    ctx2.fillRect(x, y - h, w, h);
-    ctx2.globalAlpha = 1;
-    ctx2.fillStyle = color;
-    ctx2.fillText(txt, x + 4 * k, y - 4 * k);
-  }
-  function dibujarOverlayMovil(ctx2, fuente, det, mano, k, medir = {}) {
-    const W = det.W, H = det.H, pose = det.pose, cal = medir.cal ?? new Calibracion();
-    ctx2.drawImage(fuente, 0, 0, W, H);
-    const caja = cajaObjetivo(pose, W, H);
-    if (caja) {
-      ctx2.strokeStyle = COLORES.objetivo;
-      ctx2.lineWidth = 2 * k;
-      ctx2.strokeRect(caja.x, caja.y, caja.w, caja.h);
-      ctx2.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`;
-      ctx2.fillStyle = COLORES.objetivo;
-      ctx2.fillText("TARGET (ID:1)", caja.x, Math.max(12 * k, caja.y - 5 * k));
-    }
-    if (pose) {
-      ctx2.strokeStyle = COLORES.hueso;
-      ctx2.lineWidth = 2.5 * k;
-      ctx2.lineCap = "round";
-      for (const [a, b2] of CONEXIONES3) {
-        const p = pose[a], q2 = pose[b2];
-        if (!vis(p, 0.3) || !vis(q2, 0.3)) continue;
-        ctx2.beginPath();
-        ctx2.moveTo(p.x * W, p.y * H);
-        ctx2.lineTo(q2.x * W, q2.y * H);
-        ctx2.stroke();
-      }
-      ctx2.fillStyle = COLORES.articulacion;
-      for (let i = 0; i < 33; i++) {
-        const p = pose[i];
-        if (!vis(p, 0.3)) continue;
-        ctx2.beginPath();
-        ctx2.arc(p.x * W, p.y * H, (i <= 10 ? 2.2 : 3.6) * k, 0, 7);
-        ctx2.fill();
-      }
-    }
-    const r = det.raqueta;
-    if (r) {
-      const est = r.origen === "seguida";
-      ctx2.strokeStyle = COLORES.raqueta;
-      ctx2.lineWidth = 2 * k;
-      if (est) ctx2.setLineDash([6 * k, 4 * k]);
-      ctx2.strokeRect(r.x - r.w / 2, r.y - r.h / 2, r.w, r.h);
-      ctx2.setLineDash([]);
-      ctx2.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`;
-      ctx2.fillStyle = COLORES.raqueta;
-      ctx2.fillText(`RAQUETA${est ? " (est)" : ""} ${Math.round((r.score ?? 0) * 100)}%`, r.x - r.w / 2, Math.max(12 * k, r.y - r.h / 2 - 5 * k));
-      if (r.punta) {
-        ctx2.fillStyle = "#fff";
-        ctx2.strokeStyle = COLORES.articulacion;
-        ctx2.lineWidth = 1.5 * k;
-        ctx2.beginPath();
-        ctx2.arc(r.punta.x, r.punta.y, 3.5 * k, 0, 7);
-        ctx2.fill();
-        ctx2.stroke();
-      }
-    }
-    const b = det.pelota;
-    if (b) {
-      ctx2.strokeStyle = COLORES.pelota;
-      ctx2.lineWidth = 2 * k;
-      if (b.origen === "seguida") ctx2.setLineDash([4 * k, 4 * k]);
-      ctx2.beginPath();
-      ctx2.arc(b.x, b.y, Math.max(7 * k, b.w / 2 + 3 * k), 0, 7);
-      ctx2.stroke();
-      ctx2.setLineDash([]);
-      if (r) {
-        ctx2.globalAlpha = 0.7;
-        ctx2.beginPath();
-        ctx2.moveTo(b.x, b.y);
-        ctx2.lineTo(r.x, r.y);
-        ctx2.stroke();
-        ctx2.globalAlpha = 1;
-      }
-    }
-    let textos = {};
-    if (medir.mostrar !== false) {
-      const m = medidasCuadro(det, mano), sv = (c, v) => medir.suav ? medir.suav.agregar(c, v) : v;
-      const tronco = sv("tronco", m.tronco);
-      const t = (c, v) => cal.texto(sv(c, v), tronco);
-      const lado = mano === "zurdo" ? "I" : "D";
-      textos = { brazo: m.anclas.brazo && t("brazo", m.brazo), pies: m.anclas.pies && t("pies", m.pies), pelotaRaqueta: m.anclas.pelotaRaqueta && t("pr", m.pelotaRaqueta) };
-      if (cal.ok && cal.fuente === "cancha" && m.anclas.raqueta) textos.raqueta = t("raqueta", m.raqueta);
-      if (textos.brazo) etiqueta2(ctx2, `Brazo ${lado}: ${textos.brazo}`, m.anclas.brazo.x + 8 * k, m.anclas.brazo.y, k);
-      if (textos.pies) etiqueta2(ctx2, `Pies: ${textos.pies}`, m.anclas.pies.x - 30 * k, m.anclas.pies.y + 18 * k, k);
-      if (textos.pelotaRaqueta) etiqueta2(ctx2, `Pelota\u2013raqueta: ${textos.pelotaRaqueta}`, m.anclas.pelotaRaqueta.x + 10 * k, m.anclas.pelotaRaqueta.y - 8 * k, k);
-      if (textos.raqueta) etiqueta2(ctx2, `Raqueta: ${textos.raqueta}`, m.anclas.raqueta.x + 4 * k, m.anclas.raqueta.y + 16 * k, k);
-    }
-    const marcas = medir.marcas ?? [];
-    if (marcas.length) {
-      ctx2.strokeStyle = COLORES.calibracion;
-      ctx2.fillStyle = COLORES.calibracion;
-      ctx2.lineWidth = 2.5 * k;
-      if (marcas.length === 2) {
-        ctx2.beginPath();
-        ctx2.moveTo(marcas[0].x, marcas[0].y);
-        ctx2.lineTo(marcas[1].x, marcas[1].y);
-        ctx2.stroke();
-      }
-      for (const p of marcas) {
-        ctx2.beginPath();
-        ctx2.arc(p.x, p.y, 6 * k, 0, 7);
-        ctx2.stroke();
-        ctx2.beginPath();
-        ctx2.arc(p.x, p.y, 2 * k, 0, 7);
-        ctx2.fill();
-      }
-    }
-    return textos;
-  }
-  var CLAVE2 = "tenisVision.vistaMovil";
-  var CLAVE_REF = "tenisVision.escala";
-  var VistaMovil = class {
-    /** hooks: { pausar(), reanudar(), redibujar(), estaPausado(), alActivar(on) } */
-    constructor({ lienzo: lienzo2, video: video2, escenario, hooks = {} }) {
-      Object.assign(this, { lienzo: lienzo2, video: video2, escenario, hooks });
-      this.cal = new Calibracion();
-      this.muestras = new MuestrasRaqueta();
-      this.suav = new Suavizador(9);
-      const g = cargarJSON(CLAVE_REF, {}) || {};
-      this.ref = { tipo: g.tipo || "raqueta", raquetaCm: g.raquetaCm > 0 ? g.raquetaCm : LARGO_RAQUETA_CM, linea: g.linea || LINEAS_CANCHA[0].clave, otraCm: g.otraCm > 0 ? g.otraCm : null };
-      this.mostrarMedidas = g.mostrar !== false;
-      this.marcando = false;
-      this.marcas = [];
-      this.activa = false;
-      this.ultimosTextos = {};
-      this.construir();
-      video2.addEventListener("loadstart", () => this.reiniciarEscala("Nueva fuente: calibra otra vez para ver cent\xEDmetros."));
-    }
-    static preferida(q2) {
-      if (q2.get("movil") != null) return q2.get("movil") !== "0";
-      const g = cargarJSON(CLAVE2, null);
-      if (g != null) return !!g;
-      return matchMedia("(max-width: 640px) and (orientation: portrait)").matches;
-    }
-    construir() {
-      const d = document.createElement("div");
-      d.className = "vm-capa";
-      d.innerHTML = `
-      <div class="vm-sup"><span class="vm-titulo">\u{1F3BE} <b>Tenis Visi\xF3n</b> <small>v${VERSION}</small></span>
-        <button type="button" class="vm-chip" data-a="calibrar" title="Calibraci\xF3n de la escala">\u{1F4CF} <span class="vm-cal">sin calibrar</span></button>
-        <button type="button" class="vm-x" data-a="salir" title="Salir de la vista celular">\u2715</button></div>
-      <div class="vm-aviso" hidden></div>
-      <div class="vm-inf">
-        <div class="vm-estado"></div>
-        <div class="vm-botones">
-          <button type="button" data-a="camara">\u{1F4F7}<small>C\xE1mara</small></button>
-          <label class="boton" for="archivo">\u{1F3AC}<small>Video</small></label>
-          <button type="button" data-a="pausa">\u23EF<small>Pausa</small></button>
-          <button type="button" data-a="calibrar">\u{1F4CF}<small>Calibrar</small></button>
-          <button type="button" data-a="medidas">\u{1F4D0}<small>Medidas</small></button>
-          <button type="button" data-a="analisis">\u{1FA7B}<small>An\xE1lisis</small></button>
-          <button type="button" data-a="grabar">\u23FA<small>Grabar</small></button>
-          <button type="button" data-a="demo">\u25B6<small>Demo</small></button>
-          <button type="button" data-a="resultados">\u{1F4CB}<small>Resultados</small></button>
-        </div>
-      </div>
-      <div class="vm-hoja" hidden>
-        <h4>\u{1F4CF} Calibrar la escala</h4>
-        <p>Los cent\xEDmetros salen de una referencia de largo conocido en la imagen. Sin calibrar se muestran medidas relativas al tronco.</p>
-        <label class="vm-op"><input type="radio" name="vmRef" value="raqueta"> Raqueta: toca el extremo del mango y la punta de la cabeza
-          <span>Largo <input type="number" id="vmRaquetaCm" min="40" max="80" step="0.1"> cm</span></label>
-        <label class="vm-op"><input type="radio" name="vmRef" value="cancha"> L\xEDnea de la cancha: toca sus dos extremos
-          <select id="vmLinea">${LINEAS_CANCHA.map((l) => `<option value="${l.clave}">${l.nombre} (${String(l.cm / 100).replace(".", ",")} m)</option>`).join("")}<option value="otra">Otra medida\u2026</option></select>
-          <span id="vmOtraCaja" hidden>Medida <input type="number" id="vmOtraCm" min="10" step="1"> cm</span></label>
-        <label class="vm-op"><input type="radio" name="vmRef" value="raqueta-auto"> Autom\xE1tica con la raqueta detectada (\u2248, menos precisa) <span class="vm-n"></span></label>
-        <div class="vm-acciones"><button type="button" class="principal" data-a="marcar">Marcar en la imagen</button>
-          <button type="button" data-a="quitar">Quitar calibraci\xF3n</button><button type="button" data-a="cerrar">Cerrar</button></div>
-        <p class="vm-nota">La escala vale para lo que est\xE1 a la misma distancia de la c\xE1mara que la referencia. Si mueves la c\xE1mara o el zoom, calibra otra vez.</p>
-      </div>`;
-      this.escenario.appendChild(d);
-      this.capa = d;
-      const $2 = (s) => d.querySelector(s);
-      this.el = { cal: $2(".vm-cal"), aviso: $2(".vm-aviso"), estado: $2(".vm-estado"), hoja: $2(".vm-hoja"), n: $2(".vm-n"), raq: $2("#vmRaquetaCm"), linea: $2("#vmLinea"), otraCaja: $2("#vmOtraCaja"), otra: $2("#vmOtraCm"), medidas: $2('[data-a="medidas"]') };
-      this.el.raq.value = this.ref.raquetaCm;
-      this.el.linea.value = this.ref.linea;
-      if (this.ref.otraCm) this.el.otra.value = this.ref.otraCm;
-      d.querySelectorAll('input[name="vmRef"]').forEach((r) => {
-        r.checked = r.value === this.ref.tipo;
-        r.onchange = () => {
-          this.ref.tipo = r.value;
-          this.guardarRef();
-          this.pintarHoja();
-        };
-      });
-      this.el.raq.onchange = () => {
-        const v = parseFloat(this.el.raq.value);
-        if (v > 0) {
-          this.ref.raquetaCm = v;
-          this.guardarRef();
-        }
-      };
-      this.el.linea.onchange = () => {
-        this.ref.linea = this.el.linea.value;
-        this.guardarRef();
-        this.pintarHoja();
-      };
-      this.el.otra.onchange = () => {
-        const v = parseFloat(this.el.otra.value);
-        this.ref.otraCm = v > 0 ? v : null;
-        this.guardarRef();
-      };
-      d.addEventListener("click", (e) => {
-        const b = e.target.closest("[data-a]");
-        if (b) this.accion(b.dataset.a);
-      });
-      this.lienzo.addEventListener("pointerdown", (e) => this.toque(e));
-      const est = document.querySelector("#estado");
-      if (est) {
-        const copiar = () => this.el.estado.textContent = est.textContent;
-        new MutationObserver(copiar).observe(est, { childList: true, characterData: true, subtree: true });
-        copiar();
-      }
-      this.pintarMedidas();
-      const bg = document.querySelector("#btnGrabar"), mg = d.querySelector('[data-a="grabar"]');
-      if (bg) new MutationObserver(() => {
-        const on = bg.classList.contains("grabando");
-        mg.classList.toggle("grabando", on);
-        mg.innerHTML = on ? "\u23F9<small>Detener</small>" : "\u23FA<small>Grabar</small>";
-      }).observe(bg, { attributes: true, childList: true, subtree: true, characterData: true });
-    }
-    /** Selector de la etiqueta de la vista análisis (lo llena main.js). */
-    selectorEtiqueta() {
-      const s = document.createElement("select");
-      s.className = "vm-etiqueta";
-      s.title = "Etiqueta del golpe en la vista an\xE1lisis";
-      this.capa.insertBefore(s, this.el.aviso);
-      return s;
-    }
-    guardarRef() {
-      guardarJSON(CLAVE_REF, { ...this.ref, mostrar: this.mostrarMedidas });
-    }
-    activar(on, guardar = true) {
-      this.activa = !!on;
-      document.body.classList.toggle("vista-movil", this.activa);
-      if (guardar) guardarJSON(CLAVE2, this.activa);
-      if (!this.activa) {
-        this.marcando = false;
-        this.marcas = [];
-        this.el.hoja.hidden = true;
-        this.el.aviso.hidden = true;
-      }
-      this.hooks.alActivar?.(this.activa);
-      this.hooks.redibujar?.();
-    }
-    /** px del lienzo por px de pantalla: los trazos y las letras se ven del mismo tamaño en cualquier video. */
-    escala() {
-      const w = this.lienzo.getBoundingClientRect().width;
-      return w > 0 ? Math.max(0.6, this.lienzo.width / w) : Math.max(0.6, this.lienzo.width / 400);
-    }
-    /** Dibuja un cuadro. `fresco` = cuadro nuevo del bucle (no un repintado en pausa). */
-    dibujar(ctx2, fuente, det, mano, fresco = true) {
-      this.ultimoDet = det;
-      if (fresco && det.raqueta) this.muestras.agregar(det.raqueta);
-      const textos = dibujarOverlayMovil(ctx2, fuente, det, mano, this.escala(), { cal: this.cal, suav: fresco ? this.suav : null, mostrar: this.mostrarMedidas, marcas: this.marcas });
-      this.ultimosTextos = textos;
-      if (this.ref.tipo === "raqueta-auto" && !this.el.hoja.hidden) this.pintarHoja();
-      return textos;
-    }
-    accion(a) {
-      const h = this.hooks;
-      if (a === "salir") return this.activar(false);
-      if (a === "camara") return document.querySelector("#btnCamara")?.click();
-      if (a === "demo") return document.querySelector("#btnDemo")?.click();
-      if (a === "pausa") return document.querySelector("#btnPausa")?.click();
-      if (a === "analisis") {
-        h.alternarAnalisis?.();
-        return;
-      }
-      if (a === "grabar") {
-        const gd = document.querySelector("#grabarDibujo"), bg = document.querySelector("#btnGrabar");
-        if (gd && !gd.checked) gd.checked = true;
-        if (bg?.disabled) {
-          this.avisar("Primero abre la c\xE1mara o un video.");
-          return;
-        }
-        bg?.click();
-        return;
-      }
-      if (a === "resultados") {
-        this.activar(false);
-        document.querySelector("#ultimo")?.scrollIntoView({ behavior: "smooth" });
-        return;
-      }
-      if (a === "medidas") {
-        this.mostrarMedidas = !this.mostrarMedidas;
-        this.guardarRef();
-        this.pintarMedidas();
-        this.suav.limpiar();
-        h.redibujar?.();
-        return;
-      }
-      if (a === "calibrar") {
-        this.el.hoja.hidden = !this.el.hoja.hidden;
-        this.pintarHoja();
-        return;
-      }
-      if (a === "cerrar") {
-        this.el.hoja.hidden = true;
-        return;
-      }
-      if (a === "quitar") {
-        this.reiniciarEscala("Calibraci\xF3n quitada: las medidas vuelven a ser relativas al tronco.");
-        return;
-      }
-      if (a === "marcar") {
-        if (this.ref.tipo === "raqueta-auto") return this.calibrarAuto();
-        if (!this.video.videoWidth) {
-          this.avisar("Primero abre la c\xE1mara o un video.");
-          return;
-        }
-        if (this.ref.tipo === "cancha" && this.cmReferencia() == null) {
-          this.avisar("Escribe la medida de la l\xEDnea en cm.");
-          return;
-        }
-        h.pausar?.();
-        this.marcando = true;
-        this.marcas = [];
-        this.el.hoja.hidden = true;
-        this.avisar(this.ref.tipo === "raqueta" ? "Toca el extremo del MANGO de la raqueta (1/2)." : "Toca un extremo de la l\xEDnea (1/2).", true);
-        h.redibujar?.();
-      }
-    }
-    cmReferencia() {
-      if (this.ref.tipo === "raqueta") return this.ref.raquetaCm;
-      if (this.ref.tipo === "cancha") return this.ref.linea === "otra" ? this.ref.otraCm : LINEAS_CANCHA.find((l) => l.clave === this.ref.linea)?.cm ?? null;
-      return this.ref.raquetaCm;
-    }
-    aLienzo(e) {
-      const r = this.lienzo.getBoundingClientRect();
-      return { x: (e.clientX - r.left) / r.width * this.lienzo.width, y: (e.clientY - r.top) / r.height * this.lienzo.height };
-    }
-    toque(e) {
-      if (!this.marcando) return;
-      e.preventDefault();
-      this.marcas.push(this.aLienzo(e));
-      if (this.marcas.length === 1) {
-        this.avisar(this.ref.tipo === "raqueta" ? "Ahora toca la PUNTA de la cabeza de la raqueta (2/2)." : "Ahora toca el otro extremo de la l\xEDnea (2/2).", true);
-        this.hooks.redibujar?.();
-        return;
-      }
-      const cm = this.cmReferencia(), nombre = this.ref.tipo === "raqueta" ? "raqueta" : LINEAS_CANCHA.find((l) => l.clave === this.ref.linea)?.nombre ?? "medida propia";
-      try {
-        this.cal.desdeDosPuntos(this.marcas[0], this.marcas[1], cm, this.ref.tipo, nombre);
-        this.suav.limpiar();
-        this.avisar(`Listo: ${this.cal.resumen()}. Pulsa \u23EF para seguir.`);
-      } catch (er) {
-        this.avisar(er.message);
-      }
-      this.marcando = false;
-      this.hooks.redibujar?.();
-      setTimeout(() => {
-        if (!this.marcando) {
-          this.marcas = [];
-          this.hooks.redibujar?.();
-        }
-      }, 2500);
-      this.pintarCal();
-    }
-    calibrarAuto() {
-      try {
-        this.cal.desdeRaquetaAuto(this.muestras.estimacion(), this.ref.raquetaCm);
-        this.suav.limpiar();
-        this.el.hoja.hidden = true;
-        this.avisar(`Escala autom\xE1tica (\u2248): ${this.cal.resumen()}.`);
-      } catch (er) {
-        this.avisar(er.message + " Deja correr el video con la raqueta a la vista o marca la raqueta a mano.");
-      }
-      this.pintarCal();
-      this.hooks.redibujar?.();
-    }
-    reiniciarEscala(msg) {
-      const tenia = this.cal.ok;
-      this.cal.limpiar();
-      this.muestras.limpiar();
-      this.suav.limpiar();
-      this.marcas = [];
-      this.marcando = false;
-      this.pintarCal();
-      if (tenia && msg) this.avisar(msg);
-    }
-    avisar(txt, fijo = false) {
-      const a = this.el.aviso;
-      a.textContent = txt;
-      a.hidden = false;
-      clearTimeout(this.tAviso);
-      if (!fijo) this.tAviso = setTimeout(() => a.hidden = true, 4500);
-    }
-    pintarCal() {
-      this.el.cal.textContent = this.cal.ok ? this.cal.resumen() : "sin calibrar \xB7 toca para ver cm";
-      this.capa.classList.toggle("vm-calibrada", this.cal.ok);
-    }
-    pintarMedidas() {
-      this.el.medidas.classList.toggle("activo", this.mostrarMedidas);
-    }
-    pintarHoja() {
-      this.el.otraCaja.hidden = this.el.linea.value !== "otra";
-      const e = this.muestras.estimacion();
-      this.el.n.textContent = `(${e.n}/${MIN_MUESTRAS_AUTO} detecciones)`;
-      const b = this.capa.querySelector('[data-a="marcar"]');
-      b.textContent = this.ref.tipo === "raqueta-auto" ? "Usar escala autom\xE1tica" : "Marcar en la imagen";
-      this.pintarCal();
-    }
-    estado() {
-      return { activa: this.activa, calibrada: this.cal.ok, cal: this.cal.aJSON(), resumen: this.cal.resumen(), muestrasRaqueta: this.muestras.estimacion().n, textos: this.ultimosTextos, marcando: this.marcando };
-    }
-  };
-
-  // src/analisis.js
-  var COLOR_ESQUELETO = "#ff3355";
-  var COLOR_ESTELA = "#33ff66";
-  var NOMBRES = { derecha: "DERECHA", reves: "REV\xC9S", reves1: "REV\xC9S", reves2: "REV\xC9S", saque: "SAQUE", volea_derecha: "VOLEA DE DERECHA", volea_reves: "VOLEA DE REV\xC9S", remate: "REMATE" };
-  var OPCIONES_ETIQUETA = [["auto", "Etiqueta: golpe elegido / detectado"], ["derecha", "Etiqueta: DERECHA"], ["reves", "Etiqueta: REV\xC9S"], ["saque", "Etiqueta: SAQUE"], ["volea_derecha", "Etiqueta: VOLEA DE DERECHA"], ["volea_reves", "Etiqueta: VOLEA DE REV\xC9S"], ["remate", "Etiqueta: REMATE"], ["ninguna", "Etiqueta: solo \xABAN\xC1LISIS\xBB"]];
-  var HUESOS = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
-  var ARTICULACIONES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
-  var vis2 = (p) => p && (p.visibility ?? 1) >= 0.4;
-  function textoEtiqueta(manual, golpeElegido, ultimoTipo) {
-    if (manual === "ninguna") return "AN\xC1LISIS";
-    if (manual && manual !== "auto") return `AN\xC1LISIS \u2014 ${NOMBRES[manual] ?? manual.toUpperCase()}`;
-    if (golpeElegido && golpeElegido !== "auto" && NOMBRES[golpeElegido]) return `AN\xC1LISIS \u2014 ${NOMBRES[golpeElegido]}`;
-    if (ultimoTipo && NOMBRES[ultimoTipo]) return `AN\xC1LISIS \u2014 ${NOMBRES[ultimoTipo]} (auto)`;
-    return "AN\xC1LISIS";
-  }
-  var filtroOk = null;
-  function soportaFiltro() {
-    if (filtroOk != null) return filtroOk;
-    try {
-      const c = document.createElement("canvas");
-      c.width = c.height = 1;
-      const x = c.getContext("2d");
-      x.filter = "grayscale(1)";
-      x.fillStyle = "#f00";
-      x.fillRect(0, 0, 1, 1);
-      const d = x.getImageData(0, 0, 1, 1).data;
-      filtroOk = Math.abs(d[0] - d[1]) < 8;
-    } catch {
-      filtroOk = false;
-    }
-    return filtroOk;
-  }
-  function dibujarGris(ctx2, fuente, W, H) {
-    if (soportaFiltro()) {
-      ctx2.save();
-      ctx2.filter = "grayscale(1) contrast(1.05)";
-      ctx2.drawImage(fuente, 0, 0, W, H);
-      ctx2.restore();
-      return;
-    }
-    ctx2.drawImage(fuente, 0, 0, W, H);
-    const img = ctx2.getImageData(0, 0, W, H), d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      d[i] = d[i + 1] = d[i + 2] = y;
-    }
-    ctx2.putImageData(img, 0, 0);
-  }
-  function dibujarEsquinas(ctx2, W, H, k) {
-    const m = 14 * k, l = Math.min(W, H) * 0.06;
-    ctx2.save();
-    ctx2.strokeStyle = "#fff";
-    ctx2.lineWidth = 2 * k;
-    ctx2.lineCap = "square";
-    for (const [x, y, sx, sy] of [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]) {
-      ctx2.beginPath();
-      ctx2.moveTo(x, y + sy * l);
-      ctx2.lineTo(x, y);
-      ctx2.lineTo(x + sx * l, y);
-      ctx2.stroke();
-    }
-    ctx2.restore();
-  }
-  function dibujarEsqueletoAnalisis(ctx2, pose, W, H, k) {
-    if (!pose) return;
-    ctx2.save();
-    ctx2.strokeStyle = COLOR_ESQUELETO;
-    ctx2.fillStyle = COLOR_ESQUELETO;
-    ctx2.lineWidth = 1.8 * k;
-    ctx2.lineCap = "round";
-    const P = (i) => ({ x: pose[i].x * W, y: pose[i].y * H });
-    for (const [a, b] of HUESOS) {
-      if (!vis2(pose[a]) || !vis2(pose[b])) continue;
-      const p = P(a), q2 = P(b);
-      ctx2.beginPath();
-      ctx2.moveTo(p.x, p.y);
-      ctx2.lineTo(q2.x, q2.y);
-      ctx2.stroke();
-    }
-    if (vis2(pose[L.nariz]) && vis2(pose[11]) && vis2(pose[12])) {
-      const n = P(0), c = { x: (P(11).x + P(12).x) / 2, y: (P(11).y + P(12).y) / 2 };
-      ctx2.beginPath();
-      ctx2.moveTo(n.x, n.y);
-      ctx2.lineTo(c.x, c.y);
-      ctx2.stroke();
-    }
-    for (const i of ARTICULACIONES) {
-      if (!vis2(pose[i])) continue;
-      const p = P(i);
-      ctx2.beginPath();
-      ctx2.arc(p.x, p.y, 3.2 * k, 0, 7);
-      ctx2.fill();
-    }
-    ctx2.restore();
-  }
-  function dibujarEstela(ctx2, trazo2, k, vida = 1.2) {
-    const tAhora = trazo2.tUltimo;
-    if (tAhora == null) return;
-    ctx2.save();
-    ctx2.lineCap = "round";
-    ctx2.lineJoin = "round";
-    ctx2.strokeStyle = COLOR_ESTELA;
-    ctx2.shadowColor = COLOR_ESTELA;
-    ctx2.shadowBlur = 6 * k;
-    for (const tramo of trazo2.tramos().map((x) => suavizar(x, 3))) {
-      for (let i = 1; i < tramo.length; i++) {
-        const a = tramo[i - 1], b = tramo[i], edad = tAhora - b.t;
-        const alfa = Math.max(0, 1 - edad / vida) * (b.origen === "punta" ? 1 : 0.5);
-        if (alfa <= 0.02) continue;
-        ctx2.globalAlpha = alfa;
-        ctx2.lineWidth = (1.5 + 2.5 * alfa) * k;
-        ctx2.beginPath();
-        ctx2.moveTo(a.x, a.y);
-        ctx2.lineTo(b.x, b.y);
-        ctx2.stroke();
-      }
-    }
-    ctx2.restore();
-  }
-  function dibujarEtiquetaAnalisis(ctx2, txt, W, H, k) {
-    ctx2.save();
-    ctx2.font = `500 ${Math.round(11 * k)}px ui-monospace, "SF Mono", Menlo, Consolas, "Courier New", monospace`;
-    ctx2.fillStyle = "#fff";
-    ctx2.shadowColor = "#000";
-    ctx2.shadowBlur = 4 * k;
-    ctx2.textBaseline = "middle";
-    ctx2.fillText(txt, 16 * k, H * 0.49);
-    ctx2.restore();
-  }
-  var VistaAnalisis = class {
-    constructor({ vida = 1.2 } = {}) {
-      this.activa = false;
-      this.vida = vida;
-      this.trazo = new Trazo({ maxEdad: vida + 0.3, maxHueco: 0.3 });
-      this.etiqueta = "auto";
-      this.texto = "AN\xC1LISIS";
-    }
-    limpiar() {
-      this.trazo.limpiar();
-    }
-    /** fresco = cuadro nuevo (agrega al trazo); t en s del video. */
-    dibujar(ctx2, fuente, det, mano, k, t, fresco, golpeElegido, ultimoTipo) {
-      const W = det.W, H = det.H;
-      if (fresco) this.trazo.agregar(puntoTrazo(det, mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
-      dibujarGris(ctx2, fuente, W, H);
-      dibujarEstela(ctx2, this.trazo, k, this.vida);
-      dibujarEsqueletoAnalisis(ctx2, det.pose, W, H, k);
-      dibujarEsquinas(ctx2, W, H, k);
-      this.texto = textoEtiqueta(this.etiqueta, golpeElegido, ultimoTipo);
-      dibujarEtiquetaAnalisis(ctx2, this.texto, W, H, k);
-    }
-  };
-
   // src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
@@ -2774,7 +2564,7 @@
   }
   var refsGolpe = cargarRefs();
   var refs = refsGolpe.derecha;
-  var vis3 = { esqueleto: true, angulos: true, pelota: true, raqueta: true, rostro: true };
+  var vis = { esqueleto: true, angulos: true, pelota: true, raqueta: true, rostro: true };
   var video = $("#video");
   var lienzo = $("#lienzo");
   var ctx = lienzo.getContext("2d");
@@ -2782,6 +2572,11 @@
   var trazo = new Trazo();
   var vistaTrazado = q.get("trazado") != null ? q.get("trazado") !== "0" : !!cargarJSON("tenisVision.trazado", false);
   var ultimoCuadro = null;
+  var appModo = "golpes";
+  var analisisPared = false;
+  var marcandoPared = false;
+  var calPared = { esquinas: [], nombre: "" };
+  var sesionPared = null;
   var dibujante = new Dibujante();
   var detectores = null;
   var detector = new DetectorGolpes(op);
@@ -2876,6 +2671,10 @@
     }
   }
   async function usarCamara() {
+    if (appModo === "pared") {
+      estado("En pr\xE1ctica contra la pared el an\xE1lisis es de un video ya grabado. La c\xE1mara en vivo no est\xE1 en este modo.");
+      return;
+    }
     try {
       detener();
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("sin-mediaDevices");
@@ -3113,7 +2912,7 @@
     var _a, _b;
     const W = video.videoWidth, H = video.videoHeight;
     if (!W) return;
-    const ancho = vistaTrazado ? 2 * W : W;
+    const ancho = analisisPared ? W : vistaTrazado ? 2 * W : W;
     if (lienzo.width !== ancho || lienzo.height !== H) {
       lienzo.width = ancho;
       lienzo.height = H;
@@ -3134,6 +2933,10 @@
     }
     ultimoTs = tMs;
     const det = detectores.procesar(video, tMs);
+    if (analisisPared) {
+      acumularPared(t, det, W, H);
+      return;
+    }
     const lento = op.lentitud > 0 ? op.lentitud : 1;
     const f = rasgosCuadro(t / lento, det, op.mano, previo);
     previo = f;
@@ -3142,13 +2945,13 @@
       ((_a = window.__tenis).serie ?? (_a.serie = [])).push(JSON.parse(JSON.stringify(copia, (k, v) => typeof v === "number" ? +v.toFixed(3) : v)));
     }
     const fase = detector.faseEnVivo(f);
-    pintarBase(det, f, fase, true, t);
+    dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
     if (vistaTrazado) {
       trazo.agregar(puntoTrazo(det, op.mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
       pintarTrazado(det);
     }
     ultimoCuadro = { det, f, fase };
-    if (!movil.activa && !analisis.activa) hud(fase, f, W);
+    hud(fase, f, W);
     guardarMiniatura(t);
     stats.cuadros++;
     if (det.pose) stats.conPose++;
@@ -3203,9 +3006,9 @@
       lienzo.width = ancho;
       lienzo.height = det.H;
     }
-    pintarBase(det, f, fase, false);
+    dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
     if (vistaTrazado) pintarTrazado(det);
-    if (!movil.activa && !analisis.activa) hud(fase, f, det.W);
+    hud(fase, f, det.W);
   }
   function resumenGolpes() {
     const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -3237,6 +3040,347 @@
     d.classList.add("ver");
     clearTimeout(tDestello);
     tDestello = setTimeout(() => d.classList.remove("ver"), 1400);
+  }
+  var ORDEN_ESQUINAS = ["arriba a la izquierda", "arriba a la derecha", "abajo a la derecha", "abajo a la izquierda"];
+  function tituloModo() {
+    const s = document.querySelector("header h1 span");
+    if (s) s.textContent = appModo === "pared" ? "Pr\xE1ctica contra la pared" : "Analizador de golpes";
+  }
+  function ponerModo(m) {
+    if (m !== "golpes" && m !== "pared") return;
+    detener();
+    analisisPared = false;
+    marcandoPared = false;
+    appModo = m;
+    document.body.classList.toggle("modo-pared", m === "pared");
+    const cal = $("#calPared");
+    if (cal) cal.hidden = m !== "pared";
+    $("#golpe").disabled = m === "pared";
+    $("#btnCamara").disabled = m === "pared";
+    $("#cuadroACuadro").disabled = m === "pared";
+    if (m === "pared") $("#cuadroACuadro").checked = true;
+    const cajaTrazo = document.querySelector(".vis.trazado");
+    if (cajaTrazo) cajaTrazo.hidden = m === "pared";
+    const pestanas = document.querySelector(".pestanas");
+    if (pestanas) pestanas.hidden = m === "pared";
+    tituloModo();
+    if (m === "pared") {
+      document.querySelectorAll(".panel").forEach((p) => p.hidden = true);
+      if (detectores) detectores.modoPared = false;
+      renderTableroPared(false);
+      estado("Pr\xE1ctica contra la pared: sube un video grabado, escribe la distancia a la pared y marca las 4 esquinas. La c\xE1mara en vivo no est\xE1 en este modo.");
+    } else {
+      if (detectores) detectores.modoPared = false;
+      sesionPared = null;
+      vistaTrazado = $("#vistaTrazado").checked;
+      document.querySelector(".pestanas button.activa")?.click();
+      renderUltimo(ultimoGolpe);
+    }
+  }
+  function seekVideo(t) {
+    return new Promise((resolve) => {
+      if (!video.videoWidth) {
+        resolve();
+        return;
+      }
+      const destino = Math.min(Math.max(0, t), Math.max(0, (video.duration || t) - 1e-3));
+      if (video.readyState >= 2 && Math.abs(video.currentTime - destino) < 8e-4) {
+        resolve();
+        return;
+      }
+      const fin = () => {
+        video.removeEventListener("seeked", fin);
+        resolve();
+      };
+      video.addEventListener("seeked", fin);
+      try {
+        video.currentTime = destino;
+      } catch {
+        video.removeEventListener("seeked", fin);
+        resolve();
+      }
+    });
+  }
+  function coordLienzo(ev) {
+    const r = lienzo.getBoundingClientRect();
+    return { x: (ev.clientX - r.left) * (lienzo.width / Math.max(1, r.width)), y: (ev.clientY - r.top) * (lienzo.height / Math.max(1, r.height)) };
+  }
+  function actualizarAvisoPared(txt) {
+    const a = $("#avisoPared");
+    if (a) a.textContent = txt;
+  }
+  function actualizarBotonAnalizar() {
+    const btn = $("#btnAnalizarPared");
+    if (!btn) return;
+    btn.disabled = !(appModo === "pared" && video.videoWidth && calPared.esquinas.length === 4 && parseFloat($("#distanciaPared").value) > 0 && !corriendo);
+  }
+  async function mostrarCuadroPared(t = 0) {
+    if (!video.videoWidth) return;
+    await seekVideo(t);
+    const W = video.videoWidth, H = video.videoHeight;
+    if (lienzo.width !== W || lienzo.height !== H) {
+      lienzo.width = W;
+      lienzo.height = H;
+    }
+    ctx.drawImage(video, 0, 0, W, H);
+    dibujarMarcasPared(W, H);
+  }
+  function dibujarMarcasPared(W, H) {
+    const k = Math.max(0.55, W / 640);
+    const eq = calPared.esquinas;
+    if (eq.length) {
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 2 * k;
+      ctx.beginPath();
+      eq.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+      if (eq.length === 4) ctx.closePath();
+      ctx.stroke();
+      eq.forEach((p, i) => {
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 8 * k, 0, 7);
+        ctx.fill();
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 6 * k, 0, 7);
+        ctx.fill();
+        ctx.fillStyle = "#111";
+        ctx.font = `700 ${Math.round(12 * k)}px system-ui`;
+        ctx.fillText(String(i + 1), p.x - 4 * k, p.y + 4 * k);
+      });
+    }
+    const estela = sesionPared?.estela;
+    if (estela?.length) {
+      ctx.strokeStyle = "rgba(163,230,53,.9)";
+      ctx.lineWidth = 2.5 * k;
+      ctx.beginPath();
+      estela.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+      ctx.stroke();
+    }
+    for (const g of sesionPared?.golpes ?? []) {
+      ctx.beginPath();
+      ctx.fillStyle = g.tipo === "reves" ? "#38bdf8" : "#facc15";
+      ctx.arc(g.xImpacto, g.yImpacto, 8 * k, 0, 7);
+      ctx.fill();
+      ctx.fillStyle = "#111";
+      ctx.font = `700 ${Math.round(11 * k)}px system-ui`;
+      ctx.fillText(String(g.numero), g.xImpacto - 3 * k, g.yImpacto + 4 * k);
+    }
+    const n = sesionPared?.cuadro ?? 0, total = sesionPared?.total ?? 0;
+    if (!total && !n) return;
+    const txt = `cuadro ${n}${total ? " / " + total : ""}`;
+    ctx.font = `600 ${Math.round(13 * k)}px system-ui`;
+    const tw = ctx.measureText(txt).width + 12 * k;
+    ctx.fillStyle = "rgba(2,6,23,.72)";
+    ctx.fillRect(W - tw - 8 * k, H - 26 * k, tw, 18 * k);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillText(txt, W - tw - 2 * k, H - 13 * k);
+  }
+  function recalcularPared() {
+    if (!sesionPared) return;
+    sesionPared.golpes = extraerGolpes(sesionPared.muestras, {
+      alto: video.videoHeight || 0,
+      distanciaM: sesionPared.distancia,
+      mano: op.mano,
+      homografia: sesionPared.H
+    });
+  }
+  function renderTableroPared(terminado) {
+    const golpes = sesionPared?.golpes ?? [];
+    const dist2 = sesionPared?.distancia ?? parseFloat($("#distanciaPared")?.value);
+    $("#ultimo").innerHTML = htmlTablero(resumenPared(golpes), {
+      cuadro: sesionPared?.cuadro ?? 0,
+      total: sesionPared?.total ?? 0,
+      terminado,
+      distancia: dist2
+    });
+    const pintar = () => {
+      dibujarBarrasVelocidad($("#graficaPared"), golpes);
+      dibujarMapaImpactos($("#mapaPared"), golpes);
+    };
+    pintar();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(pintar);
+    window.__tenis.pared = { golpes, resumen: resumenPared(golpes), muestras: sesionPared?.muestras?.length ?? 0, terminado: !!terminado };
+  }
+  function acumularPared(t, det, W, H) {
+    if (!sesionPared) return;
+    const fps = parseFloat($("#fpsVideo").value) || 30;
+    sesionPared.cuadro = Math.round(t * fps) + 1;
+    const pelota = det.pelota;
+    if (pelota) {
+      sesionPared.estela.push({ x: pelota.x, y: pelota.y });
+      if (sesionPared.estela.length > 18) sesionPared.estela.shift();
+    }
+    if (det.pelotaMedida && pelota && pelota.origen !== "seguida") {
+      const pose = poseEnPixeles(det.pose, W, H);
+      sesionPared.muestras.push({
+        t,
+        frame: sesionPared.cuadro,
+        x: pelota.x,
+        y: pelota.y,
+        tam: (pelota.w + pelota.h) / 2,
+        hombroI: pose.hombroI,
+        hombroD: pose.hombroD,
+        nariz: pose.nariz,
+        tronco: pose.tronco
+      });
+    }
+    if (sesionPared.cuadro % 5 === 0) recalcularPared();
+    dibujante.dibujar(ctx, video, det, null, "listo", vis, op.mano);
+    dibujarMarcasPared(W, H);
+    stats.cuadros++;
+    if (det.pose) stats.conPose++;
+    if (det.pelota) stats.conPelota++;
+    if (det.pelotaMedida) stats.conPelotaMedida++;
+    if (det.raqueta) stats.conRaqueta++;
+    if (sesionPared.cuadro % 8 === 0) {
+      renderTableroPared(false);
+      const pctP = stats.cuadros ? Math.round(100 * stats.conPelotaMedida / stats.cuadros) : 0;
+      estado(`Analizando la pr\xE1ctica contra la pared\u2026 cuadro ${sesionPared.cuadro} de ${sesionPared.total} \xB7 pelota vista en el ${pctP} % de los cuadros.`);
+      $("#contadores").textContent = `cuadro ${sesionPared.cuadro} / ${sesionPared.total} \xB7 pelota ${pctP} % \xB7 v${VERSION}`;
+    }
+  }
+  async function cargarVideoPared(url, nombre) {
+    detener();
+    analisisPared = false;
+    video.srcObject = null;
+    video.src = url;
+    video.muted = true;
+    video.loop = false;
+    await new Promise((res, rej) => {
+      video.onloadeddata = res;
+      video.onerror = () => rej(new Error("formato de video no soportado"));
+    });
+    await asegurarDetectores();
+    if (detectores) detectores.modoPared = true;
+    calPared.nombre = nombre;
+    calPared.esquinas = [];
+    sesionPared = null;
+    modo = "video";
+    marcandoPared = true;
+    window.__tenis.terminado = false;
+    await mostrarCuadroPared(0);
+    actualizarAvisoPared("Haz clic en las 4 esquinas de la pared: 1 arriba a la izquierda, 2 arriba a la derecha, 3 abajo a la derecha, 4 abajo a la izquierda.");
+    estado(`\xAB${nombre}\xBB cargado. Escribe la distancia, marca la pared y pulsa Analizar. Los fps de ahora son ${$("#fpsVideo").value}: c\xE1mbialos si el video se grab\xF3 a otra velocidad.`);
+    actualizarBotonAnalizar();
+    $("#btnGrabar").disabled = false;
+  }
+  async function cargarEjemploPared() {
+    const r = await fetch("demo/pared_sintetica.mp4");
+    if (!r.ok) throw new Error("sin ejemplo");
+    $("#fpsVideo").value = "30";
+    $("#distanciaPared").value = "5";
+    await cargarVideoPared(URL.createObjectURL(await r.blob()), "ejemplo sint\xE9tico de pared");
+    calPared.esquinas = [{ x: 80, y: 30 }, { x: 560, y: 30 }, { x: 560, y: 220 }, { x: 80, y: 220 }];
+    marcandoPared = false;
+    await mostrarCuadroPared(0);
+    actualizarAvisoPared("Ejemplo sint\xE9tico: la pared ya est\xE1 marcada (el rect\xE1ngulo gris) y la distancia es 5 m. Pulsa Analizar, o borra las marcas y pon las tuyas.");
+    actualizarBotonAnalizar();
+  }
+  async function analizarPared() {
+    const distancia = parseFloat($("#distanciaPared").value);
+    if (!(distancia > 0)) {
+      actualizarAvisoPared("Escribe la distancia del jugador a la pared, en metros.");
+      return;
+    }
+    if (calPared.esquinas.length !== 4) {
+      actualizarAvisoPared("Faltan las 4 esquinas de la pared.");
+      return;
+    }
+    const H = homografiaDesdeEsquinas(calPared.esquinas);
+    if (!H) {
+      actualizarAvisoPared("Esas 4 marcas no forman una pared. B\xF3rralas y m\xE1rcalas de nuevo, en orden.");
+      return;
+    }
+    if (!video.videoWidth) {
+      actualizarAvisoPared("Primero sube un video.");
+      return;
+    }
+    sesionPared = { H, distancia, muestras: [], golpes: [], estela: [], cuadro: 0, total: 0 };
+    marcandoPared = false;
+    renderTableroPared(false);
+    await buclePared();
+  }
+  async function buclePared() {
+    if (!sesionPared?.H) return;
+    await asegurarDetectores();
+    detectores.modoPared = true;
+    detectores.reiniciarPared();
+    analisisPared = true;
+    corriendo = true;
+    stats.cuadros = 0;
+    stats.conPose = 0;
+    stats.conPelota = 0;
+    stats.conPelotaMedida = 0;
+    stats.conRaqueta = 0;
+    stats.inicio = performance.now();
+    tAnterior = -1;
+    ultimoTs = 0;
+    offsetTs = 0;
+    const gen = ++generacion;
+    const fps = parseFloat($("#fpsVideo").value) || 30;
+    const paso = 1 / fps;
+    const duracion = Number.isFinite(video.duration) ? video.duration : 0;
+    if (!(duracion > 0)) {
+      estado("Este video no dice cu\xE1nto dura, as\xED que no puedo recorrerlo cuadro a cuadro. Prueba con otro archivo.");
+      analisisPared = false;
+      corriendo = false;
+      actualizarBotonAnalizar();
+      return;
+    }
+    const pedido = q.get("hasta") ? parseFloat(q.get("hasta")) : duracion;
+    const tope = Math.min(duracion, Number.isFinite(pedido) && pedido > 0 ? pedido : duracion);
+    sesionPared.total = Math.max(1, Math.round(tope * fps));
+    sesionPared.muestras = [];
+    sesionPared.golpes = [];
+    sesionPared.estela = [];
+    video.pause();
+    $("#btnAnalizarPared").disabled = true;
+    try {
+      for (let t = 0; corriendo && gen === generacion && t < tope - 1e-4; t += paso) {
+        await seekVideo(t);
+        procesarCuadro(t);
+        if (sesionPared.cuadro % 6 === 0) await new Promise((r3) => setTimeout(r3, 0));
+      }
+      if (gen !== generacion) return;
+      recalcularPared();
+      renderTableroPared(true);
+      const r = resumenPared(sesionPared.golpes);
+      estado(`Listo: ${r.golpes} golpe(s) contra la pared. Las velocidades son una estimaci\xF3n de la c\xE1mara.`);
+      $("#contadores").textContent = `cuadro ${sesionPared.cuadro} / ${sesionPared.total} \xB7 ${r.golpes} golpes \xB7 ${r.derechas} derechas \xB7 ${r.reveses} reveses \xB7 v${VERSION}`;
+      window.__tenis.terminado = true;
+      window.__tenis.pared = { golpes: sesionPared.golpes, resumen: r, muestras: sesionPared.muestras.length, terminado: true };
+    } finally {
+      if (gen === generacion) {
+        analisisPared = false;
+        corriendo = false;
+      }
+      actualizarBotonAnalizar();
+    }
+  }
+  async function arranqueParedURL() {
+    const sel = $("#modoApp");
+    if (sel) sel.value = "pared";
+    ponerModo("pared");
+    if (q.get("distancia")) $("#distanciaPared").value = q.get("distancia");
+    if (q.get("fps")) $("#fpsVideo").value = q.get("fps");
+    const videoUrl = q.get("video");
+    if (!videoUrl) return;
+    const r = await fetch(videoUrl);
+    if (!r.ok) {
+      estado("No se pudo abrir el video de la direcci\xF3n.");
+      return;
+    }
+    await cargarVideoPared(URL.createObjectURL(await r.blob()), videoUrl);
+    const n = (q.get("esquinas") || "").split(",").map(Number);
+    if (n.length === 8 && n.every(Number.isFinite)) {
+      calPared.esquinas = [{ x: n[0], y: n[1] }, { x: n[2], y: n[3] }, { x: n[4], y: n[5] }, { x: n[6], y: n[7] }];
+      marcandoPared = false;
+      await mostrarCuadroPared(0);
+      actualizarAvisoPared("Esquinas tomadas de la direcci\xF3n. Revisa el cuadril\xE1tero y pulsa Analizar.");
+    }
+    actualizarBotonAnalizar();
+    if (q.get("auto") === "1") await analizarPared();
   }
   var fmt = (v, u) => Number.isFinite(v) ? `${v}${u === "\xB0" ? "\xB0" : " " + u}` : "\u2013";
   var unidadTxt = (u) => u === "\xB0" ? "\xB0" : " " + u;
@@ -3365,9 +3509,20 @@
   navigator.mediaDevices?.addEventListener?.("devicechange", () => listarCamaras());
   $("#archivo").onchange = (e) => {
     const f = e.target.files[0];
-    if (f) usarVideo(URL.createObjectURL(f), f.name).catch((er) => estado("Error: " + er.message));
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    const ir = appModo === "pared" ? cargarVideoPared(url, f.name) : usarVideo(url, f.name);
+    ir.catch((er) => estado("Error: " + er.message));
   };
   $("#btnDemo").onclick = async () => {
+    if (appModo === "pared") {
+      try {
+        await cargarEjemploPared();
+      } catch {
+        estado("No se pudo cargar el ejemplo de la pared. Tambi\xE9n puedes subirlo con \xABAnalizar video\xBB: est\xE1 en demo/pared_sintetica.mp4.");
+      }
+      return;
+    }
     try {
       const r = await fetch("demo/derecha_coldeportes.mp4");
       if (!r.ok) throw new Error();
@@ -3385,6 +3540,13 @@
   $("#mano").onchange = (e) => {
     op.mano = e.target.value;
     guardarJSON("tenisVision.opciones", op);
+    if (appModo === "pared") {
+      if (sesionPared?.muestras?.length) {
+        recalcularPared();
+        renderTableroPared(!!window.__tenis.terminado);
+      }
+      return;
+    }
     reiniciarSesion(modo ?? "\u2014");
   };
   $("#modelo").value = op.modeloPose;
@@ -3395,7 +3557,7 @@
       await asegurarDetectores();
     }
   };
-  document.querySelectorAll("[data-vis]").forEach((c) => c.onchange = () => vis3[c.dataset.vis] = c.checked);
+  document.querySelectorAll("[data-vis]").forEach((c) => c.onchange = () => vis[c.dataset.vis] = c.checked);
   $("#btnNueva").onclick = () => reiniciarSesion(modo ?? "\u2014");
   var todasLasRefs = () => {
     const vistas = /* @__PURE__ */ new Set();
@@ -3451,6 +3613,41 @@
     const d = /* @__PURE__ */ new Date(), z = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`;
   };
+  $("#modoApp").onchange = (e) => ponerModo(e.target.value);
+  $("#btnMarcarPared").onclick = () => {
+    if (!video.videoWidth) {
+      actualizarAvisoPared("Primero sube un video: el bot\xF3n \xABAnalizar video\xBB o \xABVideo de ejemplo\xBB.");
+      return;
+    }
+    calPared.esquinas = [];
+    marcandoPared = true;
+    actualizarBotonAnalizar();
+    mostrarCuadroPared(video.currentTime || 0);
+    actualizarAvisoPared("Clic 1 de 4: esquina de arriba a la izquierda de la pared.");
+  };
+  $("#btnBorrarEsquinas").onclick = () => {
+    calPared.esquinas = [];
+    marcandoPared = true;
+    actualizarBotonAnalizar();
+    if (video.videoWidth) mostrarCuadroPared(video.currentTime || 0);
+    actualizarAvisoPared("Marcas borradas. Vuelve a hacer clic en las 4 esquinas.");
+  };
+  $("#btnAnalizarPared").onclick = () => analizarPared().catch((e) => estado("Error: " + e.message));
+  $("#btnEjemploPared").onclick = () => cargarEjemploPared().catch((e) => estado("Error: " + e.message));
+  $("#btnGuiaPared").onclick = () => document.querySelector('.pestanas button[data-p="pGuia"]')?.click();
+  $("#distanciaPared").oninput = actualizarBotonAnalizar;
+  lienzo.addEventListener("click", (ev) => {
+    if (appModo !== "pared" || !marcandoPared || analisisPared || corriendo || !video.videoWidth) return;
+    if (calPared.esquinas.length >= 4) calPared.esquinas = [];
+    calPared.esquinas.push(coordLienzo(ev));
+    mostrarCuadroPared(video.currentTime || 0);
+    if (calPared.esquinas.length === 4) {
+      marcandoPared = false;
+      const H = homografiaDesdeEsquinas(calPared.esquinas);
+      actualizarAvisoPared(H ? "Pared marcada. Si el cuadril\xE1tero amarillo coincide con la pared, pulsa Analizar." : "Esas marcas se cruzan o quedan muy juntas. B\xF3rralas y m\xE1rcalas otra vez, en orden.");
+    } else actualizarAvisoPared(`Esquina ${calPared.esquinas.length} de 4. Siguiente: ${ORDEN_ESQUINAS[calPared.esquinas.length]}.`);
+    actualizarBotonAnalizar();
+  });
   $("#version").textContent = "v" + VERSION;
   $("#vistaTrazado").checked = vistaTrazado;
   $("#vistaTrazado").onchange = (e) => {
@@ -3472,57 +3669,6 @@
   $("#duracionTrazo").onchange = ponerDuracion;
   ponerDuracion();
   window.__tenis.trazo = trazo;
-  var sinTrazado = () => {
-    if (vistaTrazado) {
-      $("#vistaTrazado").checked = false;
-      $("#vistaTrazado").dispatchEvent(new Event("change"));
-    }
-  };
-  var analisis = new VistaAnalisis();
-  var movil = new VistaMovil({ lienzo, video, escenario: $(".escenario"), hooks: {
-    pausar: () => {
-      if (!video.paused) video.pause();
-    },
-    redibujar: () => redibujarEnPausa(),
-    alActivar: (on) => {
-      $("#vistaMovil").checked = on;
-      if (on) sinTrazado();
-    },
-    alternarAnalisis: () => ponerAnalisis(!analisis.activa)
-  } });
-  function pintarBase(det, f, fase, fresco, t) {
-    if (analisis.activa && !movil.marcando && !movil.marcas.length) analisis.dibujar(ctx, video, det, op.mano, movil.escala(), t, fresco, op.golpe, ultimoGolpe?.tipo);
-    else if (movil.activa) movil.dibujar(ctx, video, det, op.mano, fresco);
-    else dibujante.dibujar(ctx, video, det, f, fase, vis3, op.mano);
-  }
-  var selEtiqueta = [$("#etiquetaAnalisis"), movil.selectorEtiqueta(OPCIONES_ETIQUETA)];
-  function ponerAnalisis(on, guardar = true) {
-    analisis.activa = !!on;
-    analisis.limpiar();
-    $("#vistaAnalisis").checked = analisis.activa;
-    document.body.classList.toggle("vista-analisis", analisis.activa);
-    if (guardar) guardarJSON("tenisVision.analisis", analisis.activa);
-    if (analisis.activa) sinTrazado();
-    redibujarEnPausa();
-  }
-  analisis.etiqueta = q.get("etiqueta") || cargarJSON("tenisVision.analisisEtiqueta", "auto") || "auto";
-  for (const sel of selEtiqueta) {
-    sel.innerHTML = OPCIONES_ETIQUETA.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
-    sel.value = analisis.etiqueta;
-    sel.onchange = () => {
-      analisis.etiqueta = sel.value;
-      selEtiqueta.forEach((x) => x.value = sel.value);
-      guardarJSON("tenisVision.analisisEtiqueta", sel.value);
-      redibujarEnPausa();
-    };
-  }
-  video.addEventListener("loadstart", () => analisis.limpiar());
-  $("#vistaAnalisis").onchange = (e) => ponerAnalisis(e.target.checked);
-  $("#vistaMovil").onchange = (e) => movil.activar(e.target.checked);
-  movil.activar(VistaMovil.preferida(q), false);
-  ponerAnalisis(q.get("analisis") != null ? q.get("analisis") !== "0" : !!cargarJSON("tenisVision.analisis", false), false);
-  window.__tenis.movil = movil;
-  window.__tenis.analisis = analisis;
   renderUltimo(null);
   renderHistorial();
   renderAjustes();
@@ -3540,7 +3686,8 @@
     op[k] = OPS_BOOL.includes(k) ? v !== "0" : isNaN(+v) ? v : +v;
   }
   if (q.get("golpe")) $("#golpe").value = op.golpe;
-  if (q.get("video")) {
+  if (q.get("modo") === "pared") arranqueParedURL().catch((e) => estado("Error: " + e.message));
+  else if (q.get("video")) {
     $("#velocidadVideo").value = q.get("vel") || "1";
     fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message));
   }

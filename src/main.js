@@ -9,6 +9,7 @@ import { graficaLinea } from "./graficas.js";
 import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
 import { VistaMovil } from "./movil.js";
 import { VistaAnalisis, OPCIONES_ETIQUETA } from "./analisis.js";
+import { homografiaDesdeEsquinas, extraerGolpes, resumenPared, htmlTablero, dibujarBarrasVelocidad, dibujarMapaImpactos, poseEnPixeles } from "./pared.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -45,6 +46,10 @@ const historial = new Historial();
 const trazo = new Trazo();
 let vistaTrazado = q.get("trazado") != null ? q.get("trazado") !== "0" : !!cargarJSON("tenisVision.trazado", false);
 let ultimoCuadro = null; // para redibujar el panel con el video en pausa
+let appModo = "golpes"; // "golpes" | "pared"
+let analisisPared = false, marcandoPared = false;
+const calPared = { esquinas: [], nombre: "" };
+let sesionPared = null;
 const dibujante = new Dibujante();
 let detectores = null, detector = new DetectorGolpes(op), corriendo = false, modo = null, flujo = null;
 let ultimoTs = 0, offsetTs = 0, previo = null, tAnterior = -1, ultimoGolpe = null;
@@ -111,6 +116,10 @@ async function abrirFlujo(id) {
   }
 }
 async function usarCamara() {
+  if (appModo === "pared") {
+    estado("En práctica contra la pared el análisis es de un video ya grabado. La cámara en vivo no está en este modo.");
+    return;
+  }
   try {
     detener();
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("sin-mediaDevices");
@@ -287,7 +296,7 @@ function arrancarBucle() {
 function procesarCuadro(t) {
   const W = video.videoWidth, H = video.videoHeight;
   if (!W) return;
-  const ancho = vistaTrazado ? 2 * W : W;
+  const ancho = analisisPared ? W : (vistaTrazado ? 2 * W : W);
   if (lienzo.width !== ancho || lienzo.height !== H) { lienzo.width = ancho; lienzo.height = H; }
   if (t <= tAnterior) { // el video volvió atrás: reiniciar el búfer del detector
     if (t < tAnterior) { const n = detector.n; detector = new DetectorGolpes(op); detector.n = n; previo = null; }
@@ -298,6 +307,7 @@ function procesarCuadro(t) {
   if (tMs <= ultimoTs) { offsetTs += ultimoTs + 1 - tMs; tMs = ultimoTs + 1; }
   ultimoTs = tMs;
   const det = detectores.procesar(video, tMs);
+  if (analisisPared) { acumularPared(t, det, W, H); return; }
   const lento = op.lentitud > 0 ? op.lentitud : 1;
   const f = rasgosCuadro(t / lento, det, op.mano, previo); // tiempo real (si el video es cámara lenta)
   previo = f;
@@ -363,6 +373,264 @@ function hud(fase, f, W) {
 }
 let tDestello;
 function destello(txt) { const d = $("#destello"); d.textContent = txt; d.classList.add("ver"); clearTimeout(tDestello); tDestello = setTimeout(() => d.classList.remove("ver"), 1400); }
+
+// ---------- práctica contra la pared ----------
+const ORDEN_ESQUINAS = ["arriba a la izquierda", "arriba a la derecha", "abajo a la derecha", "abajo a la izquierda"];
+function tituloModo() {
+  const s = document.querySelector("header h1 span");
+  if (s) s.textContent = appModo === "pared" ? "Práctica contra la pared" : "Analizador de golpes";
+}
+function ponerModo(m) {
+  if (m !== "golpes" && m !== "pared") return;
+  detener();
+  analisisPared = false;
+  marcandoPared = false;
+  appModo = m;
+  document.body.classList.toggle("modo-pared", m === "pared");
+  const cal = $("#calPared"); if (cal) cal.hidden = m !== "pared";
+  $("#golpe").disabled = m === "pared";
+  $("#btnCamara").disabled = m === "pared";
+  $("#cuadroACuadro").disabled = m === "pared";
+  if (m === "pared") $("#cuadroACuadro").checked = true;
+  const cajaTrazo = document.querySelector(".vis.trazado");
+  if (cajaTrazo) cajaTrazo.hidden = m === "pared";
+  const pestanas = document.querySelector(".pestanas");
+  if (pestanas) pestanas.hidden = m === "pared";
+  tituloModo();
+  if (m === "pared") {
+    document.querySelectorAll(".panel").forEach((p) => (p.hidden = true));
+    if (detectores) detectores.modoPared = false;
+    renderTableroPared(false);
+    estado("Práctica contra la pared: sube un video grabado, escribe la distancia a la pared y marca las 4 esquinas. La cámara en vivo no está en este modo.");
+  } else {
+    if (detectores) detectores.modoPared = false;
+    sesionPared = null;
+    vistaTrazado = $("#vistaTrazado").checked;
+    document.querySelector(".pestanas button.activa")?.click();
+    renderUltimo(ultimoGolpe);
+  }
+}
+function seekVideo(t) {
+  return new Promise((resolve) => {
+    if (!video.videoWidth) { resolve(); return; }
+    const destino = Math.min(Math.max(0, t), Math.max(0, (video.duration || t) - 0.001));
+    if (video.readyState >= 2 && Math.abs(video.currentTime - destino) < 0.0008) { resolve(); return; }
+    const fin = () => { video.removeEventListener("seeked", fin); resolve(); };
+    video.addEventListener("seeked", fin);
+    try { video.currentTime = destino; } catch { video.removeEventListener("seeked", fin); resolve(); }
+  });
+}
+function coordLienzo(ev) {
+  const r = lienzo.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) * (lienzo.width / Math.max(1, r.width)), y: (ev.clientY - r.top) * (lienzo.height / Math.max(1, r.height)) };
+}
+function actualizarAvisoPared(txt) { const a = $("#avisoPared"); if (a) a.textContent = txt; }
+function actualizarBotonAnalizar() {
+  const btn = $("#btnAnalizarPared"); if (!btn) return;
+  btn.disabled = !(appModo === "pared" && video.videoWidth && calPared.esquinas.length === 4 && parseFloat($("#distanciaPared").value) > 0 && !corriendo);
+}
+async function mostrarCuadroPared(t = 0) {
+  if (!video.videoWidth) return;
+  await seekVideo(t);
+  const W = video.videoWidth, H = video.videoHeight;
+  if (lienzo.width !== W || lienzo.height !== H) { lienzo.width = W; lienzo.height = H; }
+  ctx.drawImage(video, 0, 0, W, H);
+  dibujarMarcasPared(W, H);
+}
+function dibujarMarcasPared(W, H) {
+  const k = Math.max(0.55, W / 640);
+  const eq = calPared.esquinas;
+  if (eq.length) {
+    ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2 * k; ctx.beginPath();
+    eq.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    if (eq.length === 4) ctx.closePath();
+    ctx.stroke();
+    eq.forEach((p, i) => {
+      ctx.fillStyle = "#0f172a"; ctx.beginPath(); ctx.arc(p.x, p.y, 8 * k, 0, 7); ctx.fill();
+      ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.arc(p.x, p.y, 6 * k, 0, 7); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.font = `700 ${Math.round(12 * k)}px system-ui`;
+      ctx.fillText(String(i + 1), p.x - 4 * k, p.y + 4 * k);
+    });
+  }
+  const estela = sesionPared?.estela;
+  if (estela?.length) {
+    ctx.strokeStyle = "rgba(163,230,53,.9)"; ctx.lineWidth = 2.5 * k; ctx.beginPath();
+    estela.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+  }
+  for (const g of sesionPared?.golpes ?? []) {
+    ctx.beginPath(); ctx.fillStyle = g.tipo === "reves" ? "#38bdf8" : "#facc15";
+    ctx.arc(g.xImpacto, g.yImpacto, 8 * k, 0, 7); ctx.fill();
+    ctx.fillStyle = "#111"; ctx.font = `700 ${Math.round(11 * k)}px system-ui`;
+    ctx.fillText(String(g.numero), g.xImpacto - 3 * k, g.yImpacto + 4 * k);
+  }
+  const n = sesionPared?.cuadro ?? 0, total = sesionPared?.total ?? 0;
+  if (!total && !n) return;
+  const txt = `cuadro ${n}${total ? " / " + total : ""}`;
+  ctx.font = `600 ${Math.round(13 * k)}px system-ui`;
+  const tw = ctx.measureText(txt).width + 12 * k;
+  ctx.fillStyle = "rgba(2,6,23,.72)"; ctx.fillRect(W - tw - 8 * k, H - 26 * k, tw, 18 * k);
+  ctx.fillStyle = "#e2e8f0"; ctx.fillText(txt, W - tw - 2 * k, H - 13 * k);
+}
+function recalcularPared() {
+  if (!sesionPared) return;
+  sesionPared.golpes = extraerGolpes(sesionPared.muestras, {
+    alto: video.videoHeight || 0,
+    distanciaM: sesionPared.distancia,
+    mano: op.mano,
+    homografia: sesionPared.H,
+  });
+}
+function renderTableroPared(terminado) {
+  const golpes = sesionPared?.golpes ?? [];
+  const dist = sesionPared?.distancia ?? parseFloat($("#distanciaPared")?.value);
+  $("#ultimo").innerHTML = htmlTablero(resumenPared(golpes), {
+    cuadro: sesionPared?.cuadro ?? 0, total: sesionPared?.total ?? 0, terminado, distancia: dist,
+  });
+  const pintar = () => { dibujarBarrasVelocidad($("#graficaPared"), golpes); dibujarMapaImpactos($("#mapaPared"), golpes); };
+  pintar();
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(pintar);
+  window.__tenis.pared = { golpes, resumen: resumenPared(golpes), muestras: sesionPared?.muestras?.length ?? 0, terminado: !!terminado };
+}
+function acumularPared(t, det, W, H) {
+  if (!sesionPared) return;
+  const fps = parseFloat($("#fpsVideo").value) || 30;
+  sesionPared.cuadro = Math.round(t * fps) + 1;
+  const pelota = det.pelota;
+  if (pelota) {
+    sesionPared.estela.push({ x: pelota.x, y: pelota.y });
+    if (sesionPared.estela.length > 18) sesionPared.estela.shift();
+  }
+  if (det.pelotaMedida && pelota && pelota.origen !== "seguida") {
+    const pose = poseEnPixeles(det.pose, W, H);
+    sesionPared.muestras.push({
+      t, frame: sesionPared.cuadro, x: pelota.x, y: pelota.y, tam: (pelota.w + pelota.h) / 2,
+      hombroI: pose.hombroI, hombroD: pose.hombroD, nariz: pose.nariz, tronco: pose.tronco,
+    });
+  }
+  if (sesionPared.cuadro % 5 === 0) recalcularPared();
+  dibujante.dibujar(ctx, video, det, null, "listo", vis, op.mano);
+  dibujarMarcasPared(W, H);
+  stats.cuadros++;
+  if (det.pose) stats.conPose++;
+  if (det.pelota) stats.conPelota++;
+  if (det.pelotaMedida) stats.conPelotaMedida++;
+  if (det.raqueta) stats.conRaqueta++;
+  if (sesionPared.cuadro % 8 === 0) {
+    renderTableroPared(false);
+    const pctP = stats.cuadros ? Math.round((100 * stats.conPelotaMedida) / stats.cuadros) : 0;
+    estado(`Analizando la práctica contra la pared… cuadro ${sesionPared.cuadro} de ${sesionPared.total} · pelota vista en el ${pctP} % de los cuadros.`);
+    $("#contadores").textContent = `cuadro ${sesionPared.cuadro} / ${sesionPared.total} · pelota ${pctP} % · v${VERSION}`;
+  }
+}
+async function cargarVideoPared(url, nombre) {
+  detener();
+  analisisPared = false;
+  video.srcObject = null; video.src = url; video.muted = true; video.loop = false;
+  await new Promise((res, rej) => { video.onloadeddata = res; video.onerror = () => rej(new Error("formato de video no soportado")); });
+  await asegurarDetectores();
+  if (detectores) detectores.modoPared = true;
+  calPared.nombre = nombre;
+  calPared.esquinas = [];
+  sesionPared = null;
+  modo = "video";
+  marcandoPared = true;
+  window.__tenis.terminado = false;
+  await mostrarCuadroPared(0);
+  actualizarAvisoPared("Haz clic en las 4 esquinas de la pared: 1 arriba a la izquierda, 2 arriba a la derecha, 3 abajo a la derecha, 4 abajo a la izquierda.");
+  estado(`«${nombre}» cargado. Escribe la distancia, marca la pared y pulsa Analizar. Los fps de ahora son ${$("#fpsVideo").value}: cámbialos si el video se grabó a otra velocidad.`);
+  actualizarBotonAnalizar();
+  $("#btnGrabar").disabled = false;
+}
+async function cargarEjemploPared() {
+  const r = await fetch("demo/pared_sintetica.mp4");
+  if (!r.ok) throw new Error("sin ejemplo");
+  $("#fpsVideo").value = "30";
+  $("#distanciaPared").value = "5";
+  await cargarVideoPared(URL.createObjectURL(await r.blob()), "ejemplo sintético de pared");
+  // El rectángulo gris del clip de ejemplo. El usuario puede borrarlas y marcar las suyas.
+  calPared.esquinas = [{ x: 80, y: 30 }, { x: 560, y: 30 }, { x: 560, y: 220 }, { x: 80, y: 220 }];
+  marcandoPared = false;
+  await mostrarCuadroPared(0);
+  actualizarAvisoPared("Ejemplo sintético: la pared ya está marcada (el rectángulo gris) y la distancia es 5 m. Pulsa Analizar, o borra las marcas y pon las tuyas.");
+  actualizarBotonAnalizar();
+}
+async function analizarPared() {
+  const distancia = parseFloat($("#distanciaPared").value);
+  if (!(distancia > 0)) { actualizarAvisoPared("Escribe la distancia del jugador a la pared, en metros."); return; }
+  if (calPared.esquinas.length !== 4) { actualizarAvisoPared("Faltan las 4 esquinas de la pared."); return; }
+  const H = homografiaDesdeEsquinas(calPared.esquinas);
+  if (!H) { actualizarAvisoPared("Esas 4 marcas no forman una pared. Bórralas y márcalas de nuevo, en orden."); return; }
+  if (!video.videoWidth) { actualizarAvisoPared("Primero sube un video."); return; }
+  sesionPared = { H, distancia, muestras: [], golpes: [], estela: [], cuadro: 0, total: 0 };
+  marcandoPared = false;
+  renderTableroPared(false);
+  await buclePared();
+}
+async function buclePared() {
+  if (!sesionPared?.H) return;
+  await asegurarDetectores();
+  detectores.modoPared = true;
+  detectores.reiniciarPared();
+  analisisPared = true;
+  corriendo = true;
+  stats.cuadros = 0; stats.conPose = 0; stats.conPelota = 0; stats.conPelotaMedida = 0; stats.conRaqueta = 0; stats.inicio = performance.now();
+  tAnterior = -1; ultimoTs = 0; offsetTs = 0;
+  const gen = ++generacion;
+  const fps = parseFloat($("#fpsVideo").value) || 30;
+  const paso = 1 / fps;
+  const duracion = Number.isFinite(video.duration) ? video.duration : 0;
+  if (!(duracion > 0)) {
+    estado("Este video no dice cuánto dura, así que no puedo recorrerlo cuadro a cuadro. Prueba con otro archivo.");
+    analisisPared = false; corriendo = false; actualizarBotonAnalizar(); return;
+  }
+  const pedido = q.get("hasta") ? parseFloat(q.get("hasta")) : duracion;
+  const tope = Math.min(duracion, Number.isFinite(pedido) && pedido > 0 ? pedido : duracion);
+  sesionPared.total = Math.max(1, Math.round(tope * fps));
+  sesionPared.muestras = [];
+  sesionPared.golpes = [];
+  sesionPared.estela = [];
+  video.pause();
+  $("#btnAnalizarPared").disabled = true;
+  try {
+    for (let t = 0; corriendo && gen === generacion && t < tope - 1e-4; t += paso) {
+      await seekVideo(t);
+      procesarCuadro(t);
+      if (sesionPared.cuadro % 6 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    if (gen !== generacion) return;
+    recalcularPared();
+    renderTableroPared(true);
+    const r = resumenPared(sesionPared.golpes);
+    estado(`Listo: ${r.golpes} golpe(s) contra la pared. Las velocidades son una estimación de la cámara.`);
+    $("#contadores").textContent = `cuadro ${sesionPared.cuadro} / ${sesionPared.total} · ${r.golpes} golpes · ${r.derechas} derechas · ${r.reveses} reveses · v${VERSION}`;
+    window.__tenis.terminado = true;
+    window.__tenis.pared = { golpes: sesionPared.golpes, resumen: r, muestras: sesionPared.muestras.length, terminado: true };
+  } finally {
+    if (gen === generacion) { analisisPared = false; corriendo = false; }
+    actualizarBotonAnalizar();
+  }
+}
+async function arranqueParedURL() {
+  const sel = $("#modoApp"); if (sel) sel.value = "pared";
+  ponerModo("pared");
+  if (q.get("distancia")) $("#distanciaPared").value = q.get("distancia");
+  if (q.get("fps")) $("#fpsVideo").value = q.get("fps");
+  const videoUrl = q.get("video");
+  if (!videoUrl) return;
+  const r = await fetch(videoUrl);
+  if (!r.ok) { estado("No se pudo abrir el video de la dirección."); return; }
+  await cargarVideoPared(URL.createObjectURL(await r.blob()), videoUrl);
+  const n = (q.get("esquinas") || "").split(",").map(Number);
+  if (n.length === 8 && n.every(Number.isFinite)) {
+    calPared.esquinas = [{ x: n[0], y: n[1] }, { x: n[2], y: n[3] }, { x: n[4], y: n[5] }, { x: n[6], y: n[7] }];
+    marcandoPared = false;
+    await mostrarCuadroPared(0);
+    actualizarAvisoPared("Esquinas tomadas de la dirección. Revisa el cuadrilátero y pulsa Analizar.");
+  }
+  actualizarBotonAnalizar();
+  if (q.get("auto") === "1") await analizarPared();
+}
 
 // ---------- paneles ----------
 const fmt = (v, u) => (Number.isFinite(v) ? `${v}${u === "°" ? "°" : " " + u}` : "–");
@@ -461,14 +729,28 @@ $("#btnGrabar").onclick = alternarGrabacion;
 $("#ytBoton").onclick = analizarYouTube;
 $("#ytEnlace").onkeydown = (e) => { if (e.key === "Enter" && !$("#ytBoton").disabled) analizarYouTube(); };
 navigator.mediaDevices?.addEventListener?.("devicechange", () => listarCamaras());
-$("#archivo").onchange = (e) => { const f = e.target.files[0]; if (f) usarVideo(URL.createObjectURL(f), f.name).catch((er) => estado("Error: " + er.message)); };
+$("#archivo").onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  const ir = appModo === "pared" ? cargarVideoPared(url, f.name) : usarVideo(url, f.name);
+  ir.catch((er) => estado("Error: " + er.message));
+};
 $("#btnDemo").onclick = async () => {
+  if (appModo === "pared") {
+    try { await cargarEjemploPared(); }
+    catch { estado("No se pudo cargar el ejemplo de la pared. También puedes subirlo con «Analizar video»: está en demo/pared_sintetica.mp4."); }
+    return;
+  }
   try { const r = await fetch("demo/derecha_coldeportes.mp4"); if (!r.ok) throw new Error(); usarVideo(URL.createObjectURL(await r.blob()), "demo Coldeportes"); }
   catch { estado(WEB ? "No se pudo bajar el video demo. Revisa tu conexión." : "El video demo solo carga si abriste la app con el servidor (iniciar_windows.bat / iniciar_mac_linux.sh). También puedes elegirlo con 'Analizar video': está en la carpeta demo/."); }
 };
 $("#btnPausa").onclick = () => { if (video.paused) video.play(); else video.pause(); };
 $("#velocidadVideo").onchange = (e) => (video.playbackRate = parseFloat(e.target.value));
-$("#mano").value = op.mano; $("#mano").onchange = (e) => { op.mano = e.target.value; guardarJSON("tenisVision.opciones", op); reiniciarSesion(modo ?? "—"); };
+$("#mano").value = op.mano; $("#mano").onchange = (e) => {
+  op.mano = e.target.value; guardarJSON("tenisVision.opciones", op);
+  if (appModo === "pared") { if (sesionPared?.muestras?.length) { recalcularPared(); renderTableroPared(!!window.__tenis.terminado); } return; }
+  reiniciarSesion(modo ?? "—");
+};
 $("#modelo").value = op.modeloPose; $("#modelo").onchange = async (e) => { op.modeloPose = e.target.value; guardarJSON("tenisVision.opciones", op); if (corriendo) { await asegurarDetectores(); } };
 document.querySelectorAll("[data-vis]").forEach((c) => (c.onchange = () => (vis[c.dataset.vis] = c.checked)));
 $("#btnNueva").onclick = () => reiniciarSesion(modo ?? "—");
@@ -491,6 +773,38 @@ document.querySelectorAll(".pestanas button").forEach((b) => (b.onclick = () => 
 }));
 const fechaArchivo = () => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`; };
 
+$("#modoApp").onchange = (e) => ponerModo(e.target.value);
+$("#btnMarcarPared").onclick = () => {
+  if (!video.videoWidth) { actualizarAvisoPared("Primero sube un video: el botón «Analizar video» o «Video de ejemplo»."); return; }
+  calPared.esquinas = [];
+  marcandoPared = true;
+  actualizarBotonAnalizar();
+  mostrarCuadroPared(video.currentTime || 0);
+  actualizarAvisoPared("Clic 1 de 4: esquina de arriba a la izquierda de la pared.");
+};
+$("#btnBorrarEsquinas").onclick = () => {
+  calPared.esquinas = [];
+  marcandoPared = true;
+  actualizarBotonAnalizar();
+  if (video.videoWidth) mostrarCuadroPared(video.currentTime || 0);
+  actualizarAvisoPared("Marcas borradas. Vuelve a hacer clic en las 4 esquinas.");
+};
+$("#btnAnalizarPared").onclick = () => analizarPared().catch((e) => estado("Error: " + e.message));
+$("#btnEjemploPared").onclick = () => cargarEjemploPared().catch((e) => estado("Error: " + e.message));
+$("#btnGuiaPared").onclick = () => document.querySelector('.pestanas button[data-p="pGuia"]')?.click();
+$("#distanciaPared").oninput = actualizarBotonAnalizar;
+lienzo.addEventListener("click", (ev) => {
+  if (appModo !== "pared" || !marcandoPared || analisisPared || corriendo || !video.videoWidth) return;
+  if (calPared.esquinas.length >= 4) calPared.esquinas = [];
+  calPared.esquinas.push(coordLienzo(ev));
+  mostrarCuadroPared(video.currentTime || 0);
+  if (calPared.esquinas.length === 4) {
+    marcandoPared = false;
+    const H = homografiaDesdeEsquinas(calPared.esquinas);
+    actualizarAvisoPared(H ? "Pared marcada. Si el cuadrilátero amarillo coincide con la pared, pulsa Analizar." : "Esas marcas se cruzan o quedan muy juntas. Bórralas y márcalas otra vez, en orden.");
+  } else actualizarAvisoPared(`Esquina ${calPared.esquinas.length} de 4. Siguiente: ${ORDEN_ESQUINAS[calPared.esquinas.length]}.`);
+  actualizarBotonAnalizar();
+});
 $("#version").textContent = "v" + VERSION;
 $("#vistaTrazado").checked = vistaTrazado;
 $("#vistaTrazado").onchange = (e) => { vistaTrazado = e.target.checked; guardarJSON("tenisVision.trazado", vistaTrazado); trazo.limpiar(); redibujarEnPausa(); };
@@ -544,10 +858,11 @@ if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http"))
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch((e) => console.warn("service worker:", e.message));
 }
 
-// Automatización para pruebas: ?video=URL&vel=1
+// Automatización para pruebas: ?video=URL&vel=1  ·  pared: ?modo=pared&video=...&distancia=5&fps=30&esquinas=x,y,...&auto=1
 if (q.get("cuadro")) $("#cuadroACuadro").checked = true;
 for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if (q.get(k) != null) { const v = q.get(k); op[k] = OPS_BOOL.includes(k) ? v !== "0" : isNaN(+v) ? v : +v; }
 if (q.get("golpe")) $("#golpe").value = op.golpe;
-if (q.get("video")) { $("#velocidadVideo").value = q.get("vel") || "1"; fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message)); }
+if (q.get("modo") === "pared") arranqueParedURL().catch((e) => estado("Error: " + e.message));
+else if (q.get("video")) { $("#velocidadVideo").value = q.get("vel") || "1"; fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message)); }
 if (q.get("camara")) usarCamara();
 if (q.get("yt")) { $("#ytEnlace").value = q.get("yt"); const esperar = setInterval(() => { if (servidor) { clearInterval(esperar); if (servidor.ytdlp) analizarYouTube(); } }, 300); }
