@@ -296,7 +296,7 @@ function procesarCuadro(t) {
   dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
   hud(fase, f, W);
   guardarMiniatura(t);
-  stats.cuadros++; if (det.pose) stats.conPose++; if (det.pelota) stats.conPelota++; if (det.pelotaMedida) stats.conPelotaMedida++; if (det.raqueta) stats.conRaqueta++; if (det.rostros.length) stats.conRostro++;
+  stats.cuadros++; if (det.pose) stats.conPose++; if (det.pelota) stats.conPelota++; if (det.pelotaMedida) stats.conPelotaMedida++; if (det.raqueta) { stats.conRaqueta++; if (det.raqueta.origen === "seguida") stats.conRaquetaSeguida = (stats.conRaquetaSeguida ?? 0) + 1; if (det.raqueta.punta) stats.conPunta = (stats.conPunta ?? 0) + 1; } if (det.rostros.length) stats.conRostro++;
   const g = detector.agregar(f);
   if (g && g.tipo !== "otro") {
     g.tVideo = +(g.t * lento).toFixed(2);

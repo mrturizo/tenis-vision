@@ -1,5 +1,5 @@
 // Service worker: guarda la app y los modelos para abrirla rápido y sin conexión.
-const CACHE = "tenis-vision-0.3.1";
+const CACHE = "tenis-vision-0.4.0";
 const NUCLEO = ["./", "index.html", "tenis.bundle.js", "manifest.webmanifest", "iconos/icono-192.png", "vendor/tasks-vision/vision_bundle.mjs", "vendor/tasks-vision/wasm/vision_wasm_internal.js", "vendor/tasks-vision/wasm/vision_wasm_internal.wasm", "modelos/pose_landmarker_lite.task", "modelos/efficientdet_lite0.tflite", "modelos/blaze_face_short_range.tflite", "modelos/blaze_face_full_range.tflite"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(NUCLEO)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
