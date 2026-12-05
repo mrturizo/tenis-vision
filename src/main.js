@@ -572,6 +572,7 @@ async function buclePared() {
   await asegurarDetectores();
   detectores.modoPared = true;
   detectores.reiniciarPared();
+  detectores.homografiaPared = sesionPared.H;
   analisisPared = true;
   corriendo = true;
   stats.cuadros = 0; stats.conPose = 0; stats.conPelota = 0; stats.conPelotaMedida = 0; stats.conRaqueta = 0; stats.inicio = performance.now();

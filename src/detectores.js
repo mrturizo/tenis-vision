@@ -6,7 +6,7 @@
 // busca en un recorte de la cabeza que da la pose, con suavizado.
 
 import { SeguidorRaqueta, recorteRaqueta } from "./raqueta.js";
-import { SeguidorPelotaPared, SupresorEstatico } from "./pared.js";
+import { SeguidorPelotaPared, SupresorEstatico, enEscenaPared } from "./pared.js";
 
 const VER = "1.2.3";
 const CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
@@ -184,12 +184,13 @@ export class Detectores {
     const mundo = r.worldLandmarks?.[0] ?? null;
     const t = tMs / 1000;
     // tamaño del tronco y muñeca de la raqueta en px (para recortes)
-    let tronco = null, muneca = null;
+    let tronco = null, muneca = null, cuerpo = null;
     if (pose) {
       const P = (i) => ({ x: pose[i].x * W, y: pose[i].y * H });
       const h = { x: (P(11).x + P(12).x) / 2, y: (P(11).y + P(12).y) / 2 }, c = { x: (P(23).x + P(24).x) / 2, y: (P(23).y + P(24).y) / 2 };
       tronco = Math.max(10, Math.hypot(h.x - c.x, h.y - c.y));
       muneca = P(this.op.mano === "zurdo" ? 15 : 16);
+      cuerpo = { x: (h.x + c.x) / 2, y: (h.y + c.y) / 2 };
     }
 
     // ---- rostro: recorte de la cabeza (si hay pose) o cuadro completo; suavizado ----
@@ -269,7 +270,7 @@ export class Detectores {
       if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
     }
     if (this.modoPared) {
-      const elegida = this.elegirPelotaPared(listaCruda, fuente, W, H, t, tronco, muneca);
+      const elegida = this.elegirPelotaPared(listaCruda, fuente, W, H, t, tronco, muneca, cuerpo);
       return { pose, mundo, rostros: this.ultimoRostro, pelota: elegida.pelota, pelotaMedida: elegida.medida, raqueta, W, H };
     }
     if (pelotaMed && !this.objetosFrescos) pelotaMed = null; // la pelota se mueve demasiado: no se reutiliza, la sigue el filtro
@@ -281,7 +282,8 @@ export class Detectores {
   }
 
   /** Candidatos de pelota en todo el cuadro, sin logos quietos, con un seguidor que tolera huecos. */
-  elegirPelotaPared(lista, fuente, W, H, t, tronco, muneca) {
+  elegirPelotaPared(lista, fuente, W, H, t, tronco, muneca, cuerpo) {
+    const escena = { homografia: this.homografiaPared, jugador: cuerpo, tronco };
     const cands = [];
     if (this.objetosFrescos) {
       const umbral = Math.min(this.op.umbralObjetos ?? 0.22, 0.15);
@@ -289,12 +291,13 @@ export class Detectores {
         if (o.clase !== "sports ball" || !(o.score >= umbral)) continue;
         const tam = (o.w + o.h) / 2;
         if (!(tam >= 2) || tam > Math.min(W, H) * 0.28) continue;
+        if (!enEscenaPared(o, escena)) continue;
         if (this.supresor.observar(o, t)) continue;
         cands.push(o);
       }
     }
     const color = this.op.pelotaPorColor === false ? null : this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
-    if (color && !this.supresor.observar(color, t)) cands.push(color);
+    if (color && enEscenaPared(color, escena) && !this.supresor.observar(color, t)) cands.push(color);
     const pelota = this.seguidorPared.actualizar(cands, t);
     return { pelota, medida: !!(pelota && pelota.origen !== "seguida") };
   }

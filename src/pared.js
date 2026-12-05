@@ -81,6 +81,25 @@ export function dentroDePared(uv, margen = 0.02) {
 }
 
 /**
+ * La pelota de este modo vive en la pared marcada o justo delante, junto al jugador.
+ * Una detección al lado (otra cancha, el público) no entra: si no, el seguidor se va
+ * y la velocidad se dispara. v puede pasar de 1 porque la pelota en el aire, delante
+ * de la pared, no está en el plano de las 4 esquinas.
+ */
+export function enEscenaPared(p, { homografia = null, jugador = null, tronco = null } = {}) {
+  if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+  if (!homografia) return true;
+  const uv = aplicarHomografia(homografia, p.x, p.y);
+  if (!uv) return false;
+  const delante = uv.u >= -0.2 && uv.u <= 1.35 && uv.v >= -0.4 && uv.v <= 3.5;
+  if (delante) return true;
+  if (jugador && tronco > 0 && uv.u >= -0.35 && uv.u <= 1.7 && uv.v <= 4.2) {
+    return Math.hypot(p.x - jugador.x, p.y - jugador.y) <= tronco * 2.4;
+  }
+  return false;
+}
+
+/**
  * Marcas fijas (grafiti, un logo) que el detector confunde con la pelota.
  * Una detección se descarta cuando el mismo punto lleva un rato sin moverse.
  * Una pelota que pasa de largo no se queda dentro del radio y no se marca.
@@ -207,7 +226,9 @@ export function clasificarLado({ xPelota, hombroI, hombroD, nariz = null, mano =
   let miraACamara = false;
   if (nariz && Number.isFinite(nariz.z) && Number.isFinite(hombroI.z) && Number.isFinite(hombroD.z)) {
     const zH = (hombroI.z + hombroD.z) / 2;
-    miraACamara = nariz.z < zH - 1e-3;
+    // z está en la escala de la pose (como x normalizada). Un margen de milésimas
+    // invertía derecha y revés con el ruido de una cámara alta, detrás del jugador.
+    miraACamara = nariz.z < zH - 0.08;
   }
   let delta = xPelota - medio;
   if (miraACamara) delta = -delta;
@@ -306,12 +327,16 @@ export function extraerGolpes(muestras, {
       if (dt < minVuelo) continue;
       if (dt > maxVuelo) { esperando = "raqueta"; abierto = null; continue; }
       if (!(tamS[e.i] < tamS[abierto.i] * caidaTamano)) continue;
+      if (homografia && !dentroDePared(aplicarHomografia(homografia, b.x, b.y), 0.2)) continue;
       const lado = clasificarLado({
         xPelota: a.x, hombroI: a.hombroI, hombroD: a.hombroD, nariz: a.nariz, mano, tronco: a.tronco,
       });
       const vel = velocidadSalida({
         distanciaM, t0: a.t, t1: b.t, x0: a.x, y0: a.y, x1: b.x, y1: b.y, tam0: a.tam, tam1: b.tam,
       });
+      // Un salto de la pelota a otro punto del cuadro, en poco tiempo, pasa de 180 km/h
+      // con esta fórmula. En la pared eso es un fallo del seguimiento, no un golpe.
+      if (!(vel.kmh <= 180)) continue;
       const uv = homografia ? aplicarHomografia(homografia, b.x, b.y) : null;
       golpes.push({
         numero: golpes.length + 1,

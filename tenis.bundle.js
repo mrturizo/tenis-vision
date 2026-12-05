@@ -848,6 +848,18 @@
   function dentroDePared(uv, margen = 0.02) {
     return !!uv && uv.u >= -margen && uv.u <= 1 + margen && uv.v >= -margen && uv.v <= 1 + margen;
   }
+  function enEscenaPared(p, { homografia = null, jugador = null, tronco = null } = {}) {
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+    if (!homografia) return true;
+    const uv = aplicarHomografia(homografia, p.x, p.y);
+    if (!uv) return false;
+    const delante = uv.u >= -0.2 && uv.u <= 1.35 && uv.v >= -0.4 && uv.v <= 3.5;
+    if (delante) return true;
+    if (jugador && tronco > 0 && uv.u >= -0.35 && uv.u <= 1.7 && uv.v <= 4.2) {
+      return Math.hypot(p.x - jugador.x, p.y - jugador.y) <= tronco * 2.4;
+    }
+    return false;
+  }
   var SupresorEstatico = class {
     constructor({ radio = 14, minMuestras = 5, minSegundos = 0.25 } = {}) {
       this.radio = radio;
@@ -985,7 +997,7 @@
     let miraACamara = false;
     if (nariz && Number.isFinite(nariz.z) && Number.isFinite(hombroI.z) && Number.isFinite(hombroD.z)) {
       const zH = (hombroI.z + hombroD.z) / 2;
-      miraACamara = nariz.z < zH - 1e-3;
+      miraACamara = nariz.z < zH - 0.08;
     }
     let delta = xPelota - medio;
     if (miraACamara) delta = -delta;
@@ -1084,6 +1096,7 @@
           continue;
         }
         if (!(tamS[e.i] < tamS[abierto.i] * caidaTamano)) continue;
+        if (homografia && !dentroDePared(aplicarHomografia(homografia, b.x, b.y), 0.2)) continue;
         const lado = clasificarLado({
           xPelota: a.x,
           hombroI: a.hombroI,
@@ -1103,6 +1116,7 @@
           tam0: a.tam,
           tam1: b.tam
         });
+        if (!(vel.kmh <= 180)) continue;
         const uv = homografia ? aplicarHomografia(homografia, b.x, b.y) : null;
         golpes.push({
           numero: golpes.length + 1,
@@ -1500,12 +1514,13 @@
       const pose = r.landmarks?.[0] ?? null;
       const mundo = r.worldLandmarks?.[0] ?? null;
       const t = tMs / 1e3;
-      let tronco = null, muneca = null;
+      let tronco = null, muneca = null, cuerpo = null;
       if (pose) {
         const P = (i) => ({ x: pose[i].x * W, y: pose[i].y * H });
         const h = { x: (P(11).x + P(12).x) / 2, y: (P(11).y + P(12).y) / 2 }, c = { x: (P(23).x + P(24).x) / 2, y: (P(23).y + P(24).y) / 2 };
         tronco = Math.max(10, Math.hypot(h.x - c.x, h.y - c.y));
         muneca = P(this.op.mano === "zurdo" ? 15 : 16);
+        cuerpo = { x: (h.x + c.x) / 2, y: (h.y + c.y) / 2 };
       }
       if (this.cuadro % this.op.rostroCadaN === 0) {
         let caja = null;
@@ -1594,7 +1609,7 @@
         if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
       }
       if (this.modoPared) {
-        const elegida = this.elegirPelotaPared(listaCruda, fuente, W, H, t, tronco, muneca);
+        const elegida = this.elegirPelotaPared(listaCruda, fuente, W, H, t, tronco, muneca, cuerpo);
         return { pose, mundo, rostros: this.ultimoRostro, pelota: elegida.pelota, pelotaMedida: elegida.medida, raqueta, W, H };
       }
       if (pelotaMed && !this.objetosFrescos) pelotaMed = null;
@@ -1605,7 +1620,8 @@
       return { pose, mundo, rostros: this.ultimoRostro, pelota, pelotaMedida: !!pelotaMed, raqueta, W, H };
     }
     /** Candidatos de pelota en todo el cuadro, sin logos quietos, con un seguidor que tolera huecos. */
-    elegirPelotaPared(lista, fuente, W, H, t, tronco, muneca) {
+    elegirPelotaPared(lista, fuente, W, H, t, tronco, muneca, cuerpo) {
+      const escena = { homografia: this.homografiaPared, jugador: cuerpo, tronco };
       const cands = [];
       if (this.objetosFrescos) {
         const umbral = Math.min(this.op.umbralObjetos ?? 0.22, 0.15);
@@ -1613,12 +1629,13 @@
           if (o.clase !== "sports ball" || !(o.score >= umbral)) continue;
           const tam = (o.w + o.h) / 2;
           if (!(tam >= 2) || tam > Math.min(W, H) * 0.28) continue;
+          if (!enEscenaPared(o, escena)) continue;
           if (this.supresor.observar(o, t)) continue;
           cands.push(o);
         }
       }
       const color = this.op.pelotaPorColor === false ? null : this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
-      if (color && !this.supresor.observar(color, t)) cands.push(color);
+      if (color && enEscenaPared(color, escena) && !this.supresor.observar(color, t)) cands.push(color);
       const pelota = this.seguidorPared.actualizar(cands, t);
       return { pelota, medida: !!(pelota && pelota.origen !== "seguida") };
     }
@@ -3306,6 +3323,7 @@
     await asegurarDetectores();
     detectores.modoPared = true;
     detectores.reiniciarPared();
+    detectores.homografiaPared = sesionPared.H;
     analisisPared = true;
     corriendo = true;
     stats.cuadros = 0;

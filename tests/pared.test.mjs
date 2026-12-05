@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  areaAbsoluta, homografiaDesdeEsquinas, aplicarHomografia, dentroDePared,
+  areaAbsoluta, homografiaDesdeEsquinas, aplicarHomografia, dentroDePared, enEscenaPared,
   SupresorEstatico, SeguidorPelotaPared, clasificarLado, velocidadSalida, extraerGolpes, resumenPared,
   htmlTablero, colorVelocidad,
 } from "../src/pared.js";
@@ -113,6 +113,12 @@ test("lado: zurdo invierte, y mirar a la cámara también", () => {
   });
   assert.equal(deFrente.miraACamara, true);
   assert.equal(deFrente.tipo, "reves");
+  const ruido = clasificarLado({
+    ...hombrosDetras, mano: "diestro", xPelota: 460,
+    nariz: { x: 340, y: 140, z: 0.18 },
+  });
+  assert.equal(ruido.miraACamara, false);
+  assert.equal(ruido.tipo, "derecha");
 });
 
 test("lado: sobre el centro, o de lado puro, no es fiable", () => {
@@ -187,6 +193,31 @@ test("contactos: ida raqueta→pared, alternada, con derecha y revés", () => {
   assert.equal(r.reveses, 1);
   assert.equal(r.velocidadActual, golpes[1].velocidadKmh);
   assert.ok(r.pico >= r.promedioDerecha && r.pico >= r.promedioReves);
+});
+
+test("escena: una pelota al lado de la pared no entra; delante de la pared, sí", () => {
+  const H = homografiaDesdeEsquinas([
+    { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 },
+  ]);
+  assert.equal(enEscenaPared({ x: 50, y: 25 }, { homografia: H }), true);
+  assert.equal(enEscenaPared({ x: 50, y: 120 }, { homografia: H }), true, "en el aire, delante");
+  assert.equal(enEscenaPared({ x: 180, y: 25 }, { homografia: H }), false, "otra cancha, a la derecha");
+  assert.equal(enEscenaPared({ x: 160, y: 80 }, {
+    homografia: H, jugador: { x: 155, y: 78 }, tronco: 30,
+  }), true, "junto al cuerpo, aunque se salga un poco");
+  assert.equal(enEscenaPared({ x: 180, y: 25 }, { homografia: null }), true);
+});
+
+test("contactos: un impacto fuera de la pared, o demasiado rápido, no cuenta", () => {
+  const eq = [{ x: 100, y: 40 }, { x: 500, y: 40 }, { x: 500, y: 200 }, { x: 100, y: 200 }];
+  const H = homografiaDesdeEsquinas(eq);
+  const base = serieDosGolpes();
+  const fuera = base.map((m) => (m.y < 120 ? { ...m, x: 900 } : m));
+  assert.equal(extraerGolpes(fuera, { alto: 360, distanciaM: 6, mano: "diestro", homografia: H }).length, 0);
+  const salto = [];
+  for (let i = 0; i < 8; i++) salto.push({ t: i * 0.03, x: 400, y: 300, tam: 40, ...hombrosDetras });
+  salto.push({ t: 0.3, x: 80, y: 40, tam: 6, ...hombrosDetras });
+  assert.equal(extraerGolpes(salto, { alto: 360, distanciaM: 6, mano: "diestro" }).length, 0);
 });
 
 test("contactos: un zigzag horizontal con el mismo tamaño no es un golpe", () => {
