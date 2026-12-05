@@ -1,0 +1,478 @@
+// Analizador de golpes de tenis — interfaz y bucle principal (v0.3: derecha, revés, saque, voleas y remate).
+import { VERSION, OPCIONES_POR_DEFECTO, REFERENCIAS_POR_DEFECTO, REFERENCIAS_GOLPE, VARIANTES_APOYO, VARIANTES_SAQUE, AVISO_GENERAL, cargarJSON, guardarJSON } from "./config.js";
+import { Detectores } from "./detectores.js";
+import { rasgosCuadro } from "./biomecanica.js";
+import { DetectorGolpes, evaluar, fasesDe, TIPOS } from "./golpes.js";
+import { Dibujante, COLOR_FASE, etiqueta } from "./dibujo.js";
+import { Historial, descargar } from "./historial.js";
+import { graficaLinea } from "./graficas.js";
+
+const $ = (s) => document.querySelector(s);
+const q = new URLSearchParams(location.search);
+// versión web (GitHub Pages): sin servidor local, sin enlaces de YouTube
+const WEB = document.documentElement.dataset.web === "1";
+const op = { ...OPCIONES_POR_DEFECTO, ...cargarJSON("tenisVision.opciones", {}) };
+if (q.get("cpu")) op.delegado = "CPU";
+// Referencias por golpe. Las personalizadas se guardan por golpe; la derecha conserva la clave de la v0.2.
+function fusionarRefs(base, guardadas, variantes) {
+  return base.map((r) => {
+    const g = guardadas.find((x) => x.clave === r.clave), b = structuredClone(r);
+    if (g?.variante && variantes?.[g.variante]) { b.variante = g.variante; b.rango = [...variantes[g.variante].rango]; }
+    return g && g.personalizado ? { ...b, rango: g.rango, personalizado: true } : b;
+  });
+}
+function cargarRefs() {
+  const guardadas = cargarJSON("tenisVision.referencias.v3", {});
+  const o = {};
+  for (const [tipo, base] of Object.entries(REFERENCIAS_GOLPE))
+    o[tipo] = fusionarRefs(base, tipo === "derecha" ? cargarJSON("tenisVision.referencias", []) : guardadas[tipo] ?? [], tipo === "derecha" ? VARIANTES_APOYO : tipo === "saque" ? VARIANTES_SAQUE : null);
+  return o;
+}
+function guardarRefs() {
+  guardarJSON("tenisVision.referencias", refsGolpe.derecha);
+  guardarJSON("tenisVision.referencias.v3", Object.fromEntries(Object.entries(refsGolpe).filter(([k]) => k !== "derecha")));
+}
+let refsGolpe = cargarRefs();
+let refs = refsGolpe.derecha; // compatibilidad
+const vis = { esqueleto: true, angulos: true, pelota: true, raqueta: true, rostro: true };
+
+const video = $("#video"), lienzo = $("#lienzo"), ctx = lienzo.getContext("2d");
+const historial = new Historial();
+const dibujante = new Dibujante();
+let detectores = null, detector = new DetectorGolpes(op), corriendo = false, modo = null, flujo = null;
+let ultimoTs = 0, offsetTs = 0, previo = null, tAnterior = -1, ultimoGolpe = null;
+const stats = { cuadros: 0, conPose: 0, conPelota: 0, conPelotaMedida: 0, conRaqueta: 0, conRostro: 0, derechas: 0, golpes: 0, porTipo: {}, otros: 0, fps: 0, inicio: 0, origen: "", delegado: "" };
+window.__tenis = { stats, historial, get ultimo() { return ultimoGolpe; }, op, get golpes() { return historial.actual?.golpes ?? []; } };
+
+// ---------- miniaturas (anillo de cuadros recientes) ----------
+const ANILLO = Array.from({ length: 140 }, () => ({ t: -1, c: document.createElement("canvas") }));
+let iAnillo = 0;
+function guardarMiniatura(t) {
+  const s = ANILLO[iAnillo]; iAnillo = (iAnillo + 1) % ANILLO.length;
+  s.t = t; s.c.width = 240; s.c.height = Math.round((lienzo.height / lienzo.width) * 240) || 135;
+  s.c.getContext("2d").drawImage(lienzo, 0, 0, s.c.width, s.c.height);
+}
+function miniatura(t) {
+  let mejor = null, d = Infinity;
+  for (const s of ANILLO) if (s.t >= 0 && Math.abs(s.t - t) < d) { d = Math.abs(s.t - t); mejor = s; }
+  return mejor ? mejor.c.toDataURL("image/jpeg", 0.75) : null;
+}
+
+// ---------- arranque ----------
+function estado(txt) { $("#estado").textContent = txt; }
+async function asegurarDetectores() {
+  if (detectores && detectores.modelo === op.modeloPose) return;
+  const nuevo = new Detectores(op); nuevo.modelo = op.modeloPose;
+  await nuevo.iniciar(estado);
+  detectores = nuevo;
+  stats.origen = detectores.origen; stats.delegado = detectores.delegado;
+}
+function reiniciarSesion(meta) {
+  detector = new DetectorGolpes(op); previo = null; tAnterior = -1; dibujante.estela = [];
+  historial.nueva({ mano: op.mano, origen: meta, golpeElegido: op.golpe, lentitud: op.lentitud });
+  stats.derechas = 0; stats.golpes = 0; stats.porTipo = {}; stats.otros = 0; ultimoGolpe = null;
+  renderUltimo(null); renderHistorial(); renderProgreso();
+}
+
+// ---------- cámara ----------
+function explicarErrorCamara(e) {
+  const n = e?.name || "";
+  if (!navigator.mediaDevices?.getUserMedia)
+    return WEB ? "Este navegador no deja usar la cámara aquí. Abre la página con https en Chrome, Edge o Safari actualizados."
+      : "Este navegador no deja usar la cámara desde esta dirección. Abre la app con iniciar_windows.bat (http://localhost) en Chrome o Edge.";
+  if (n === "NotAllowedError" || n === "SecurityError")
+    return location.protocol === "file:"
+      ? "Permiso de cámara negado. Haz clic en el candado/ícono de cámara a la izquierda de la barra de direcciones → Cámara → Permitir, y pulsa de nuevo «Usar cámara». Mejor aún: abre la app con iniciar_windows.bat, así Chrome recuerda el permiso."
+      : "Permiso de cámara negado. Haz clic en el ícono de cámara/candado de la barra de direcciones → Cámara → Permitir y pulsa de nuevo «Usar cámara». En Windows revisa también Configuración → Privacidad → Cámara → «Permitir que las aplicaciones de escritorio accedan a la cámara».";
+  if (n === "NotFoundError" || n === "OverconstrainedError") return "No encontré ninguna cámara. Conecta una webcam (o el celular como webcam) y pulsa «Usar cámara». También puedes grabar con el celular y usar «Analizar video».";
+  if (n === "NotReadableError" || n === "AbortError") return "La cámara está ocupada por otra aplicación (Zoom, Teams, Meet, la app Cámara…). Ciérrala y pulsa de nuevo «Usar cámara».";
+  return "No se pudo abrir la cámara (" + (n || "error") + ": " + (e?.message || "") + ").";
+}
+async function abrirFlujo(id) {
+  const ideal = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
+  // "lado:environment" = cámara trasera, "lado:user" = frontal (celulares)
+  if (id?.startsWith("lado:")) {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: id.slice(5) }, ...ideal } }); }
+    catch (e) { if (e.name === "OverconstrainedError" || e.name === "NotFoundError") return navigator.mediaDevices.getUserMedia({ audio: false, video: true }); throw e; }
+  }
+  try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: id ? { deviceId: { exact: id }, ...ideal } : ideal }); }
+  catch (e) {
+    if (e.name === "OverconstrainedError" || (id && e.name === "NotFoundError")) return navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+    throw e;
+  }
+}
+async function usarCamara() {
+  try {
+    detener();
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("sin-mediaDevices");
+    estado("Pidiendo permiso de cámara… (acepta el aviso del navegador)");
+    flujo = await abrirFlujo($("#camaras").value);
+    video.srcObject = flujo; video.removeAttribute("src"); await video.play();
+    await listarCamaras(flujo.getVideoTracks()[0]?.getSettings().deviceId);
+    const s = flujo.getVideoTracks()[0]?.getSettings() || {};
+    await asegurarDetectores();
+    modo = "camara"; reiniciarSesion("cámara"); arrancarBucle();
+    $("#btnGrabar").disabled = false;
+    estado(`Cámara lista: ${flujo.getVideoTracks()[0]?.label || "cámara"} · ${s.width || "?"}×${s.height || "?"} a ${Math.round(s.frameRate || 0) || "?"} fps. Ponte de lado y empieza a golpear.`);
+    window.__tenis.camara = { ok: true, ...s };
+  } catch (e) {
+    const msg = e.message === "sin-mediaDevices" ? explicarErrorCamara(null) : explicarErrorCamara(e);
+    estado("⚠ " + msg); window.__tenis.camara = { ok: false, error: e.name || e.message, mensaje: msg }; console.error(e);
+  }
+}
+async function listarCamaras(activa) {
+  try {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const dev = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+    const sel = $("#camaras"), actual = activa || sel.value;
+    const lados = `<option value="lado:environment">📱 Cámara trasera</option><option value="lado:user">🤳 Cámara frontal</option>`;
+    sel.innerHTML = (lados) + (dev.length
+      ? dev.map((d, i) => `<option value="${d.deviceId}">${d.label || "Cámara " + (i + 1) + " (da permiso para ver el nombre)"}</option>`).join("")
+      : `<option value="">(sin cámaras detectadas)</option>`);
+    if (actual && (actual.startsWith("lado:") || dev.some((d) => d.deviceId === actual))) sel.value = actual;
+    else if (!actual) sel.value = dev[0]?.deviceId || "lado:environment"; // sin permiso aún: la trasera (en el PC cae en la webcam)
+    window.__tenis.camaras = dev.map((d) => d.label);
+  } catch {}
+}
+
+// ---------- grabación (MediaRecorder) ----------
+let grabador = null, trozos = [], tGrab = null, urlGrabacion = null;
+function tipoGrabacion() {
+  for (const t of ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"])
+    if (window.MediaRecorder?.isTypeSupported?.(t)) return t;
+  return "";
+}
+function alternarGrabacion() {
+  if (grabador && grabador.state !== "inactive") { grabador.stop(); return; }
+  if (!window.MediaRecorder) { estado("⚠ Este navegador no puede grabar video. Usa Chrome o Edge actualizados."); return; }
+  const conDibujo = $("#grabarDibujo").checked;
+  const fuente = conDibujo ? lienzo.captureStream(30) : flujo;
+  if (!fuente) { estado("⚠ Primero pulsa «Usar cámara» (o carga un video si quieres grabar el análisis con dibujo)."); return; }
+  const tipo = tipoGrabacion();
+  trozos = [];
+  grabador = new MediaRecorder(fuente, tipo ? { mimeType: tipo, videoBitsPerSecond: 6e6 } : undefined);
+  grabador.ondataavailable = (e) => e.data.size && trozos.push(e.data);
+  grabador.onstop = () => {
+    clearInterval(tGrab);
+    const blob = new Blob(trozos, { type: grabador.mimeType || "video/webm" });
+    const ext = (grabador.mimeType || "").includes("mp4") ? "mp4" : "webm";
+    if (urlGrabacion) URL.revokeObjectURL(urlGrabacion);
+    urlGrabacion = URL.createObjectURL(blob);
+    const nombre = `tenis_${conDibujo ? "analisis" : "camara"}_${fechaArchivo()}.${ext}`;
+    if ($("#autoGuardar").checked) { const a = document.createElement("a"); a.href = urlGrabacion; a.download = nombre; document.body.appendChild(a); a.click(); a.remove(); }
+    $("#btnGrabar").textContent = "⏺ Grabar"; $("#btnGrabar").classList.remove("grabando");
+    $("#grabacionLista").hidden = false;
+    $("#grabacionInfo").textContent = `${nombre} · ${(blob.size / 1e6).toFixed(1)} MB${$("#autoGuardar").checked ? " · guardado en Descargas" : ""}`;
+    $("#btnGuardarGrab").onclick = () => { const a = document.createElement("a"); a.href = urlGrabacion; a.download = nombre; a.click(); };
+    $("#btnAnalizarGrab").onclick = () => usarVideo(urlGrabacion, nombre);
+    window.__tenis.grabacion = { bytes: blob.size, tipo: blob.type, nombre };
+    destello("Grabación lista");
+  };
+  grabador.start(1000);
+  const t0 = Date.now();
+  $("#btnGrabar").classList.add("grabando");
+  tGrab = setInterval(() => ($("#btnGrabar").textContent = `⏹ Detener ${Math.round((Date.now() - t0) / 1000)} s`), 500);
+  $("#btnGrabar").textContent = "⏹ Detener 0 s";
+}
+
+// ---------- enlace de YouTube (requiere servidor.py) ----------
+let servidor = null;
+async function revisarServidor() {
+  if (WEB) {
+    $("#ytBoton").disabled = true; $("#ytEnlace").disabled = true;
+    $("#ytAviso").innerHTML = "Los enlaces de YouTube o Instagram solo funcionan en la versión de computador (zip con <b>iniciar_windows.bat</b>). Aquí usa la cámara o «Analizar video» con un video de tu galería.";
+    window.__tenis.servidor = null; return;
+  }
+  try {
+    if (!location.protocol.startsWith("http")) throw new Error("file");
+    const r = await fetch("/api/estado", { cache: "no-store" }); if (!r.ok) throw new Error();
+    servidor = await r.json();
+  } catch { servidor = null; }
+  const aviso = $("#ytAviso");
+  if (!servidor) {
+    $("#ytBoton").disabled = true;
+    aviso.innerHTML = "Para pegar enlaces de YouTube abre la app con <b>iniciar_windows.bat</b> (necesita Python). Abriendo el index.html directo no se puede: YouTube no deja leer su video desde la página.";
+  } else if (!servidor.ytdlp) {
+    $("#ytBoton").disabled = true;
+    aviso.innerHTML = "Falta <b>yt-dlp</b>. Cierra la ventana negra y abre de nuevo <b>iniciar_windows.bat</b>: te ofrece instalarlo. O ejecuta <code>py -m pip install --user yt-dlp</code>.";
+  } else {
+    $("#ytBoton").disabled = false;
+    aviso.textContent = "Se descarga a una carpeta temporal de tu computador (≤720p, sin audio), se analiza y se borra al cerrar la app. Uso personal: respeta los términos de YouTube y los derechos del autor; no publiques el video ni el análisis sin permiso.";
+  }
+  window.__tenis.servidor = servidor;
+}
+async function analizarYouTube() {
+  const url = $("#ytEnlace").value.trim();
+  if (!url) { estado("Pega primero un enlace de YouTube."); return; }
+  try {
+    $("#ytBoton").disabled = true;
+    let r = await fetch("/api/youtube?url=" + encodeURIComponent(url));
+    let t = await r.json();
+    if (!r.ok || t.error) throw new Error(t.error || "no se pudo iniciar la descarga");
+    while (t.estado !== "listo") {
+      if (t.estado === "error") throw new Error(t.error);
+      estado(`Descargando de YouTube… ${t.progreso != null ? t.progreso + " %" : ""}`);
+      await new Promise((res) => setTimeout(res, 800));
+      t = await (await fetch("/api/trabajo?id=" + t.id)).json();
+    }
+    if (t.fps >= 50) $("#fpsVideo").value = t.fps >= 100 ? (t.fps >= 200 ? "240" : "120") : "60"; else $("#fpsVideo").value = "30";
+    estado(`Descargado: «${t.titulo}» (${t.alto}p, ${t.fps || "?"} fps). Analizando…`);
+    const blob = await (await fetch(t.video)).blob();
+    window.__tenis.youtube = { ...t, bytes: blob.size };
+    await usarVideo(URL.createObjectURL(blob), "YouTube: " + (t.titulo || url));
+  } catch (e) { estado("⚠ YouTube: " + e.message); window.__tenis.youtube = { error: e.message }; }
+  finally { $("#ytBoton").disabled = !servidor?.ytdlp; }
+}
+
+async function usarVideo(url, nombre) {
+  detener();
+  video.srcObject = null; video.src = url; video.muted = true; video.loop = false;
+  video.playbackRate = parseFloat($("#velocidadVideo").value);
+  await new Promise((r, j) => { video.onloadeddata = r; video.onerror = () => j(new Error("formato de video no soportado")); });
+  await asegurarDetectores();
+  modo = "video"; reiniciarSesion("video: " + nombre);
+  estado(`Analizando: ${nombre}`); $("#btnGrabar").disabled = false;
+  video.playbackRate = parseFloat($("#velocidadVideo").value);
+  if (!$("#cuadroACuadro").checked) await video.play();
+  arrancarBucle();
+}
+function detener() {
+  corriendo = false; generacion++;
+  if (grabador && grabador.state !== "inactive" && !$("#grabarDibujo").checked) grabador.stop();
+  if (flujo) { flujo.getTracks().forEach((t) => t.stop()); flujo = null; }
+  video.pause();
+}
+
+// ---------- bucle ----------
+async function bucleCuadroACuadro() {
+  corriendo = true; stats.inicio = performance.now();
+  const gen = ++generacion;
+  const fps = parseFloat($("#fpsVideo").value) || 30, paso = parseInt(q.get("paso") || "1") / fps;
+  video.pause();
+  for (let t = 0; corriendo && gen === generacion && t < video.duration; t += paso) {
+    await new Promise((r) => { video.onseeked = r; video.currentTime = t; });
+    procesarCuadro(t);
+    if (stats.cuadros % 10 === 0) await new Promise((r) => setTimeout(r, 0));
+  }
+  if (corriendo) { estado(`Video analizado cuadro a cuadro: ${resumenGolpes()}.`); window.__tenis.terminado = true; }
+  corriendo = false;
+}
+let generacion = 0;
+function arrancarBucle() {
+  if (modo === "video" && $("#cuadroACuadro").checked) return bucleCuadroACuadro();
+  corriendo = true; stats.inicio = performance.now();
+  const gen = ++generacion;
+  const usarRVFC = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+  const paso = (ahora, meta) => {
+    if (!corriendo || gen !== generacion) return;
+    if (video.readyState >= 2 && !video.paused) {
+      const t = modo === "video" ? (meta?.mediaTime ?? video.currentTime) : performance.now() / 1000;
+      procesarCuadro(t);
+    }
+    if (video.ended) { corriendo = false; estado(`Video terminado: ${resumenGolpes()}.`); window.__tenis.terminado = true; return; }
+    usarRVFC ? video.requestVideoFrameCallback(paso) : requestAnimationFrame(paso);
+  };
+  usarRVFC ? video.requestVideoFrameCallback(paso) : requestAnimationFrame(paso);
+}
+
+function procesarCuadro(t) {
+  const W = video.videoWidth, H = video.videoHeight;
+  if (!W) return;
+  if (lienzo.width !== W) { lienzo.width = W; lienzo.height = H; }
+  if (t <= tAnterior) { // el video volvió atrás: reiniciar el búfer del detector
+    if (t < tAnterior) { const n = detector.n; detector = new DetectorGolpes(op); detector.n = n; previo = null; }
+    else return;
+  }
+  tAnterior = t;
+  let tMs = Math.round(t * 1000) + offsetTs;
+  if (tMs <= ultimoTs) { offsetTs += ultimoTs + 1 - tMs; tMs = ultimoTs + 1; }
+  ultimoTs = tMs;
+  const det = detectores.procesar(video, tMs);
+  const lento = op.lentitud > 0 ? op.lentitud : 1;
+  const f = rasgosCuadro(t / lento, det, op.mano, previo); // tiempo real (si el video es cámara lenta)
+  previo = f;
+  if (q.get("serie") && f) { const { prev, ...copia } = f; (window.__tenis.serie ??= []).push(JSON.parse(JSON.stringify(copia, (k, v) => (typeof v === "number" ? +v.toFixed(3) : v)))); }
+  const fase = detector.faseEnVivo(f);
+  dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+  hud(fase, f, W);
+  guardarMiniatura(t);
+  stats.cuadros++; if (det.pose) stats.conPose++; if (det.pelota) stats.conPelota++; if (det.pelotaMedida) stats.conPelotaMedida++; if (det.raqueta) stats.conRaqueta++; if (det.rostros.length) stats.conRostro++;
+  const g = detector.agregar(f);
+  if (g && g.tipo !== "otro") {
+    g.tVideo = +(g.t * lento).toFixed(2);
+    g.miniaturas = Object.fromEntries(Object.entries(g.miniT).map(([fz, tt]) => [fz, miniatura(tt * lento)]));
+    delete g.miniT;
+    stats.golpes++; stats.porTipo[g.tipo] = (stats.porTipo[g.tipo] ?? 0) + 1; if (g.tipo === "derecha") stats.derechas++;
+    ultimoGolpe = g; historial.agregar(g);
+    renderUltimo(g); renderHistorial(); renderProgreso(); destello(`¡${TIPOS[g.tipo]} #${g.numero}!`);
+  } else if (g?.tipo === "otro") { stats.otros++; (window.__tenis.otros ??= []).push(g); }
+  stats.corridasRostro = detectores.corridasRostro ?? 0; stats.corridasConRostro = detectores.corridasConRostro ?? 0; stats.rostrosPorRecorte = detectores.rostrosPorRecorte ?? 0;
+  stats.corridasObjetos = detectores.corridasObjetos; stats.corridasConPelota = detectores.corridasConPelota ?? 0; stats.corridasConRaqueta = detectores.corridasConRaqueta ?? 0;
+  stats.conPelotaSeguida = (stats.conPelotaSeguida ?? 0) + (det.pelota?.origen === "seguida" ? 1 : 0);
+  const seg = (performance.now() - stats.inicio) / 1000;
+  stats.fps = stats.cuadros / Math.max(seg, 1e-3);
+  if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} · pose ${pct(stats.conPose)} · pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) · raqueta ${pct(stats.conRaqueta)} · rostro ${pct(stats.conRostro)} · ${modo === "camara" ? stats.fps.toFixed(0) + " fps" : ""} · ${stats.origen}/${stats.delegado}`;
+}
+function resumenGolpes() {
+  const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
+  return `${stats.golpes} golpe(s)${p ? " (" + p + ")" : ""}, ${stats.otros} movimiento(s) sin clasificar`;
+}
+const pct = (n) => (stats.cuadros ? Math.round((100 * n) / stats.cuadros) + "%" : "–");
+
+function hud(fase, f, W) {
+  const k = Math.max(0.55, W / 640);
+  ctx.fillStyle = "rgba(2,6,23,.65)"; ctx.fillRect(8 * k, 8 * k, 230 * k, 62 * k);
+  ctx.fillStyle = COLOR_FASE[fase] || "#fff"; ctx.font = `700 ${Math.round(20 * k)}px system-ui`;
+  ctx.fillText(fase.toUpperCase(), 16 * k, 34 * k);
+  const v = f?.v ?? 0, umbral = op.umbralVelocidad;
+  const ancho = 210 * k, lleno = Math.min(1, v / (umbral * 2));
+  ctx.fillStyle = "#1e293b"; ctx.fillRect(16 * k, 46 * k, ancho, 12 * k);
+  ctx.fillStyle = v > umbral ? "#ef4444" : "#facc15"; ctx.fillRect(16 * k, 46 * k, ancho * lleno, 12 * k);
+  ctx.fillStyle = "#fff"; ctx.fillRect(16 * k + ancho / 2, 43 * k, 2 * k, 18 * k);
+  ctx.font = `${Math.round(10 * k)}px system-ui`; ctx.fillText(`velocidad muñeca · | = umbral · golpe: ${op.golpe === "auto" ? "automático" : op.golpe === "reves" ? "revés" : TIPOS[op.golpe]}`, 16 * k, 68 * k);
+}
+let tDestello;
+function destello(txt) { const d = $("#destello"); d.textContent = txt; d.classList.add("ver"); clearTimeout(tDestello); tDestello = setTimeout(() => d.classList.remove("ver"), 1400); }
+
+// ---------- paneles ----------
+const fmt = (v, u) => (Number.isFinite(v) ? `${v}${u === "°" ? "°" : " " + u}` : "–");
+const unidadTxt = (u) => (u === "°" ? "°" : " " + u);
+const rangoTxt = (r) => (!r.rango ? "sin rango (no se juzga; configurable)" : r.rango[1] == null ? `≥ ${r.rango[0]}${unidadTxt(r.unidad)}` : r.rango[0] == null ? `≤ ${r.rango[1]}${unidadTxt(r.unidad)}` : `${r.rango[0]} a ${r.rango[1]}${unidadTxt(r.unidad)}`);
+const ICONO = { ok: "✔ dentro", bajo: "↓ por debajo", alto: "↑ por encima", "sin-rango": "· sin rango" };
+
+const refsDe = (tipo) => refsGolpe[tipo] ?? refsGolpe.derecha;
+const SIN_JUICIO = "Las filas «sin rango» se muestran sin juzgar porque la fuente no publica media y DE (o no hay fuente).";
+
+function renderUltimo(g) {
+  const caja = $("#ultimo");
+  if (!g) { caja.innerHTML = `<p class="vacio">Golpea frente a la cámara (o carga un video). La app reconoce derecha, revés (1 o 2 manos), saque, voleas y remate, o analiza el golpe que elijas arriba. Aquí verás las fases y tus ángulos.</p>`; return; }
+  const fases = fasesDe(g.tipo), rf = refsDe(g.tipo);
+  const tira = fases.map((fz) => `<figure style="--c:${COLOR_FASE[fz]}"><img alt="${fz}" src="${g.miniaturas?.[fz] ?? ""}"><figcaption>${fz}</figcaption></figure>`).join("");
+  const filas = rf.map((r) => { const v = g.metricas[r.clave]; const e = evaluar(v, r);
+    return `<tr class="${e}"><td>${r.nombre}${r.orientativa ? ' <span class="orient" title="Baja confiabilidad con una cámara">orientativa</span>' : ""}<div class="fuente">${r.fuente}</div></td><td class="num">${fmt(v, r.unidad)}</td><td>${rangoTxt(r)}</td><td class="est">${ICONO[e]}</td></tr>`; }).join("");
+  const aviso = g.dudoso ? `<p class="aviso">⚠ Lo analizo como ${TIPOS[g.tipo].toLowerCase()} porque lo elegiste, pero la detección automática ${g.auto ? "decía <b>" + TIPOS[g.auto].toLowerCase() + "</b>" : "no lo reconoció como golpe"}.</p>` : "";
+  const d = g.duraciones;
+  caja.innerHTML = `<h3>${TIPOS[g.tipo]} #${g.numero} <small>${g.dudoso ? "elegido a mano" : op.golpe === "auto" ? "reconocido automáticamente" : "elegido a mano"} · impacto por ${g.fuenteImpacto} · ${g.fps} fps · t = ${g.tVideo ?? g.t} s · prep ${d.preparacion}s${d.carga != null ? " · carga " + d.carga + "s" : ""} · ${fasesDe(g.tipo) === fases && d.carga != null ? "aceleración" : "swing"} ${d.swing}s · term ${d.terminacion}s</small></h3>
+    ${aviso}<div class="tira" style="grid-template-columns:repeat(${fases.length},1fr)">${tira}</div>
+    <table class="metricas"><thead><tr><th>Medida</th><th>Tú</th><th>Referencia</th><th></th></tr></thead><tbody>${filas}</tbody></table><p class="fuente">${AVISO_GENERAL} ${SIN_JUICIO}</p>`;
+}
+
+function renderHistorial() {
+  const s = historial.actual, caja = $("#tablaHistorial");
+  if (!s || !s.golpes.length) { caja.innerHTML = `<p class="vacio">Sin golpes en esta sesión.</p>`; return; }
+  const tipos = [...new Set(s.golpes.map((g) => g.tipo))];
+  caja.innerHTML = tipos.map((tipo) => {
+    const cols = refsDe(tipo).slice(0, 7), gs = s.golpes.filter((g) => g.tipo === tipo);
+    return `<h3>${TIPOS[tipo] ?? tipo} <small>${gs.length} golpe(s)</small></h3><table class="metricas"><thead><tr><th>#</th><th>hora</th><th>t video</th>${cols.map((r) => `<th title="${r.nombre}">${r.nombre.split(" ").slice(0, 3).join(" ")}</th>`).join("")}</tr></thead><tbody>` +
+      gs.map((g) => `<tr><td>${g.numero}${g.dudoso ? " ⚠" : ""}</td><td>${g.hora}</td><td>${g.tVideo ?? g.t}</td>${cols.map((r) => `<td class="num ${evaluar(g.metricas[r.clave], r)}">${fmt(g.metricas[r.clave], r.unidad)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+  }).join("");
+}
+
+function opcionesProgreso() {
+  const sel = $("#metricaProgreso"), actual = sel.value;
+  sel.innerHTML = Object.entries(refsGolpe).map(([tipo, rf]) => `<optgroup label="${TIPOS[tipo]}">${rf.map((r) => `<option value="${tipo}|${r.clave}">${TIPOS[tipo]} · ${r.nombre}</option>`).join("")}</optgroup>`).join("");
+  if (actual) sel.value = actual;
+}
+function renderProgreso() {
+  const [tipo, clave] = ($("#metricaProgreso").value || "derecha|" + refsGolpe.derecha[0].clave).split("|");
+  const r = refsDe(tipo).find((x) => x.clave === clave) ?? refsDe(tipo)[0];
+  const golpes = (historial.actual?.golpes ?? []).filter((g) => (g.tipo ?? "derecha") === tipo);
+  graficaLinea($("#graficaSesion"), golpes.map((g) => g.metricas[r.clave]), { titulo: `${TIPOS[tipo]} · ${r.nombre} — golpe a golpe (sesión actual)`, unidad: r.unidad, rango: r.rango });
+  const ses = historial.sesiones.filter((s) => s.golpes.some((g) => (g.tipo ?? "derecha") === tipo));
+  const medias = ses.map((s) => { const v = s.golpes.filter((g) => (g.tipo ?? "derecha") === tipo).map((g) => g.metricas[r.clave]).filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; });
+  graficaLinea($("#graficaSesiones"), medias, { titulo: `${TIPOS[tipo]} · ${r.nombre} — promedio por sesión`, unidad: r.unidad, rango: r.rango, etiquetasX: ses.map((s) => s.id.slice(5, 10)) });
+}
+
+const OPS_NUM = ["umbralVelocidad", "refractario", "objetosCadaN", "umbralObjetos", "umbralArriba", "umbralVolea", "umbralDosManos", "umbralDesplazamiento", "umbralManosJuntas", "umbralCamino", "recuperacion", "lentitud"];
+const OPS_BOOL = ["pelotaPorColor", "roiObjetos", "seguirPelota", "rostroRecorte", "contarDudosos"];
+function renderAjustes() {
+  const tipo = $("#refGolpe").value || "derecha", rf = refsDe(tipo);
+  $("#tablaRefs").innerHTML = rf.map((r, i) => `<tr><td><b>${r.nombre}</b>${r.orientativa ? ' <span class="orient">orientativa</span>' : ""}<div class="fuente">${r.fuente} · confiabilidad 2D: ${r.confiabilidad}${r.ids.length ? " · tabla: " + r.ids.join(", ") : ""}${r.nota ? "<br><i>" + r.nota + "</i>" : ""}</div></td>
+    <td><input type="number" step="0.1" data-i="${i}" data-k="0" value="${r.rango?.[0] ?? ""}" placeholder="mín"></td>
+    <td><input type="number" step="0.1" data-i="${i}" data-k="1" value="${r.rango?.[1] ?? ""}" placeholder="máx"></td><td>${r.unidad}</td></tr>`).join("");
+  const cad = refsGolpe.derecha.find((r) => r.clave === "flexCaderaDomMax");
+  $("#op_apoyo").innerHTML = Object.entries(VARIANTES_APOYO).map(([k, v]) => `<option value="${k}">${v.nombre} (${v.texto})</option>`).join("");
+  $("#op_apoyo").value = cad.variante || "ans";
+  const ext = refsGolpe.saque.find((r) => r.clave === "extRodillaNo");
+  $("#op_saquePie").innerHTML = Object.entries(VARIANTES_SAQUE).map(([k, v]) => `<option value="${k}">${v.nombre} (${v.texto})</option>`).join("");
+  $("#op_saquePie").value = ext.variante || "fu";
+  $("#avisoRefs").textContent = AVISO_GENERAL + " " + SIN_JUICIO;
+  for (const k of OPS_NUM) $("#op_" + k).value = op[k];
+  for (const k of OPS_BOOL) $("#op_" + k).checked = op[k] !== false;
+  $("#op_contarDudosos").checked = !!op.contarDudosos;
+  $("#op_modeloObjetos").value = op.modeloObjetos || "lite0";
+}
+function guardarAjustes() {
+  const tipo = $("#refGolpe").value || "derecha", rf = refsDe(tipo);
+  const cad = refsGolpe.derecha.find((r) => r.clave === "flexCaderaDomMax"), va = $("#op_apoyo").value;
+  const ext = refsGolpe.saque.find((r) => r.clave === "extRodillaNo"), vs = $("#op_saquePie").value;
+  document.querySelectorAll("#tablaRefs input").forEach((inp) => {
+    const r = rf[+inp.dataset.i], v = inp.value === "" ? null : parseFloat(inp.value);
+    const actual = r.rango ? [...r.rango] : [null, null]; actual[+inp.dataset.k] = v;
+    const nuevo = actual[0] == null && actual[1] == null ? null : actual;
+    if (JSON.stringify(nuevo) !== JSON.stringify(r.rango)) { r.rango = nuevo; r.personalizado = true; }
+  });
+  if (va !== cad.variante) { cad.variante = va; cad.rango = [...VARIANTES_APOYO[va].rango]; cad.personalizado = false; }
+  if (vs !== ext.variante) { ext.variante = vs; ext.rango = [...VARIANTES_SAQUE[vs].rango]; ext.personalizado = false; }
+  const modeloAntes = op.modeloObjetos;
+  for (const k of OPS_NUM) op[k] = parseFloat($("#op_" + k).value);
+  for (const k of OPS_BOOL) op[k] = $("#op_" + k).checked;
+  op.modeloObjetos = $("#op_modeloObjetos").value;
+  guardarRefs(); guardarJSON("tenisVision.opciones", op);
+  Object.assign(detector.op, op); if (detectores) Object.assign(detectores.op, op);
+  if (modeloAntes !== op.modeloObjetos && detectores) { detectores.modelo = null; if (corriendo) asegurarDetectores(); }
+  renderAjustes(); renderUltimo(ultimoGolpe); renderHistorial(); renderProgreso(); destello("Ajustes guardados");
+}
+
+// ---------- eventos ----------
+$("#btnCamara").onclick = usarCamara;
+$("#camaras").onchange = () => { if (modo === "camara" && flujo) usarCamara(); };
+$("#btnGrabar").onclick = alternarGrabacion;
+$("#ytBoton").onclick = analizarYouTube;
+$("#ytEnlace").onkeydown = (e) => { if (e.key === "Enter" && !$("#ytBoton").disabled) analizarYouTube(); };
+navigator.mediaDevices?.addEventListener?.("devicechange", () => listarCamaras());
+$("#archivo").onchange = (e) => { const f = e.target.files[0]; if (f) usarVideo(URL.createObjectURL(f), f.name).catch((er) => estado("Error: " + er.message)); };
+$("#btnDemo").onclick = async () => {
+  try { const r = await fetch("demo/derecha_coldeportes.mp4"); if (!r.ok) throw new Error(); usarVideo(URL.createObjectURL(await r.blob()), "demo Coldeportes"); }
+  catch { estado(WEB ? "No se pudo bajar el video demo. Revisa tu conexión." : "El video demo solo carga si abriste la app con el servidor (iniciar_windows.bat / iniciar_mac_linux.sh). También puedes elegirlo con 'Analizar video': está en la carpeta demo/."); }
+};
+$("#btnPausa").onclick = () => { if (video.paused) video.play(); else video.pause(); };
+$("#velocidadVideo").onchange = (e) => (video.playbackRate = parseFloat(e.target.value));
+$("#mano").value = op.mano; $("#mano").onchange = (e) => { op.mano = e.target.value; guardarJSON("tenisVision.opciones", op); reiniciarSesion(modo ?? "—"); };
+$("#modelo").value = op.modeloPose; $("#modelo").onchange = async (e) => { op.modeloPose = e.target.value; guardarJSON("tenisVision.opciones", op); if (corriendo) { await asegurarDetectores(); } };
+document.querySelectorAll("[data-vis]").forEach((c) => (c.onchange = () => (vis[c.dataset.vis] = c.checked)));
+$("#btnNueva").onclick = () => reiniciarSesion(modo ?? "—");
+const todasLasRefs = () => { const vistas = new Set(); return Object.values(refsGolpe).flat().filter((r) => !vistas.has(r.clave) && vistas.add(r.clave)); };
+$("#btnCSV").onclick = () => descargar(`tenis_golpes_${fechaArchivo()}.csv`, historial.csv($("#todas").checked, todasLasRefs()), "text/csv");
+$("#btnJSON").onclick = () => descargar(`tenis_golpes_${fechaArchivo()}.json`, historial.json($("#todas").checked), "application/json");
+$("#importar").onchange = async (e) => { try { historial.importar(JSON.parse(await e.target.files[0].text())); renderProgreso(); destello("Historial importado"); } catch (er) { estado("No se pudo importar: " + er.message); } };
+$("#btnBorrar").onclick = () => { if (confirm("¿Borrar el historial guardado en este navegador? (Exporta antes si lo quieres conservar)")) { historial.borrarTodo(); renderProgreso(); } };
+opcionesProgreso();
+$("#metricaProgreso").onchange = renderProgreso;
+$("#btnGuardarAjustes").onclick = guardarAjustes;
+$("#btnRestaurar").onclick = () => { localStorage.removeItem("tenisVision.referencias"); localStorage.removeItem("tenisVision.referencias.v3"); refsGolpe = cargarRefs(); refs = refsGolpe.derecha; Object.assign(op, OPCIONES_POR_DEFECTO, { mano: op.mano, modeloPose: op.modeloPose, golpe: op.golpe }); guardarRefs(); guardarJSON("tenisVision.opciones", op); Object.assign(detector.op, op); renderAjustes(); renderUltimo(ultimoGolpe); destello("Valores de las fuentes restaurados"); };
+$("#refGolpe").innerHTML = Object.entries(TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+$("#refGolpe").onchange = renderAjustes;
+$("#golpe").value = op.golpe || "auto"; $("#golpe").onchange = (e) => { op.golpe = e.target.value; guardarJSON("tenisVision.opciones", op); detector.op.golpe = op.golpe; };
+document.querySelectorAll(".pestanas button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll(".pestanas button").forEach((x) => x.classList.toggle("activa", x === b));
+  document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== b.dataset.p));
+  if (b.dataset.p === "pProgreso") renderProgreso();
+}));
+const fechaArchivo = () => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}`; };
+
+$("#version").textContent = "v" + VERSION;
+renderUltimo(null); renderHistorial(); renderAjustes();
+if (!window.isSecureContext || !navigator.mediaDevices) estado("⚠ " + explicarErrorCamara(null));
+else if (location.protocol === "file:") estado("Abriste el archivo directo: la cámara funciona, pero Chrome puede pedir permiso cada vez y los enlaces de YouTube no. Para todo, usa iniciar_windows.bat.");
+listarCamaras(); revisarServidor();
+if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http"))
+  navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker:", e.message));
+
+// Automatización para pruebas: ?video=URL&vel=1
+if (q.get("cuadro")) $("#cuadroACuadro").checked = true;
+for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if (q.get(k) != null) { const v = q.get(k); op[k] = OPS_BOOL.includes(k) ? v !== "0" : isNaN(+v) ? v : +v; }
+if (q.get("golpe")) $("#golpe").value = op.golpe;
+if (q.get("video")) { $("#velocidadVideo").value = q.get("vel") || "1"; fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message)); }
+if (q.get("camara")) usarCamara();
+if (q.get("yt")) { $("#ytEnlace").value = q.get("yt"); const esperar = setInterval(() => { if (servidor) { clearInterval(esperar); if (servidor.ytdlp) analizarYouTube(); } }, 300); }

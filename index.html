@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="es" data-web="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#020617">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="iconos/icono-192.png" type="image/png">
+<link rel="apple-touch-icon" href="iconos/icono-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tenis Visión">
+<meta name="description" content="Analizador de golpes de tenis en el navegador: todo se procesa en tu equipo.">
+<title>Tenis Visión · Analizador de golpes</title>
+<style>
+  :root { --fondo:#020617; --panel:#0f172a; --borde:#1e293b; --txt:#e2e8f0; --suave:#94a3b8; --acento:#facc15; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--fondo); color:var(--txt); }
+  header { display:flex; align-items:center; gap:14px; padding:10px 16px; border-bottom:1px solid var(--borde); flex-wrap:wrap; }
+  header h1 { font-size:19px; margin:0; } header h1 span { color:var(--acento); }
+  #estado { color:var(--suave); font-size:13px; flex:1; min-width:200px; }
+  main { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(330px,1fr); gap:14px; padding:14px; }
+  @media (max-width:980px){ main{ grid-template-columns:1fr; } }
+  .caja { background:var(--panel); border:1px solid var(--borde); border-radius:12px; padding:12px; }
+  .controles { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button, select, .boton { background:#1e293b; color:var(--txt); border:1px solid #334155; border-radius:8px; padding:8px 12px; font-size:14px; cursor:pointer; }
+  button.principal, .boton.principal { background:var(--acento); color:#111; border-color:var(--acento); font-weight:700; }
+  input[type=file]{ display:none; }
+  #ytEnlace { flex:1; min-width:240px; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:8px; padding:8px 10px; font-size:14px; }
+  #ytAviso { width:100%; } .grab, .grab label { font-size:13px; color:var(--suave); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  #btnGrabar.grabando { background:#dc2626; border-color:#dc2626; color:#fff; font-weight:700; animation:latido 1s infinite; }
+  @keyframes latido { 50% { opacity:.7; } }
+  .escenario { position:relative; background:#000; border-radius:10px; overflow:hidden; aspect-ratio:16/9; display:flex; align-items:center; justify-content:center; }
+  #lienzo { max-width:100%; max-height:100%; }
+  #video { display:none; }
+  #destello { position:absolute; top:40%; left:50%; transform:translate(-50%,-50%) scale(.6); background:var(--acento); color:#111; font-weight:800; font-size:30px; padding:10px 22px; border-radius:14px; opacity:0; transition:.25s; pointer-events:none; }
+  #destello.ver { opacity:1; transform:translate(-50%,-50%) scale(1); }
+  #contadores { color:var(--suave); font-size:12px; margin-top:6px; min-height:16px; }
+  .vis { display:flex; gap:12px; flex-wrap:wrap; font-size:13px; color:var(--suave); margin-top:8px; }
+  h3 { margin:2px 0 10px; font-size:16px; } h3 small { color:var(--suave); font-weight:400; font-size:12px; display:block; margin-top:3px; }
+  .tira { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:10px; }
+  .tira figure { margin:0; border:2px solid var(--c); border-radius:8px; overflow:hidden; background:#000; }
+  .tira img { width:100%; display:block; min-height:40px; }
+  .tira figcaption { background:var(--c); color:#111; font-weight:700; font-size:12px; text-align:center; padding:2px; text-transform:capitalize; }
+  table.metricas { width:100%; border-collapse:collapse; font-size:13px; }
+  .metricas th, .metricas td { border-bottom:1px solid var(--borde); padding:5px 4px; text-align:left; vertical-align:top; }
+  .metricas th { color:var(--suave); font-weight:600; font-size:12px; }
+  .num { font-variant-numeric:tabular-nums; font-weight:700; white-space:nowrap; }
+  tr.ok .est, td.ok { color:#4ade80; } tr.bajo .est, tr.alto .est, td.bajo, td.alto { color:#fb923c; } tr.sin-rango .est { color:var(--suave); }
+  .vacio { color:var(--suave); }
+  .aviso { background:#422006; color:#fde68a; border-radius:8px; padding:6px 10px; font-size:13px; margin:0 0 8px; }
+  select#golpe { border-color:var(--acento); }
+  .orient { background:#78350f; color:#fde68a; font-size:10px; border-radius:6px; padding:1px 5px; font-weight:600; }
+  .metricas .fuente { font-size:11px; }
+  .pestanas { display:flex; gap:6px; padding:0 14px; flex-wrap:wrap; }
+  .pestanas button.activa { background:var(--acento); color:#111; }
+  .panel { margin:10px 14px 30px; }
+  canvas.grafica { width:100%; height:240px; display:block; border-radius:8px; margin-bottom:10px; }
+  .fuente { color:var(--suave); font-size:12px; margin-top:3px; }
+  #tablaRefs input { width:80px; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:6px; padding:5px; }
+  .ops label { display:inline-flex; gap:6px; align-items:center; margin:4px 14px 4px 0; font-size:13px; }
+  .ops input[type=number]{ width:70px; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:6px; padding:4px; }
+  .guia { display:grid; grid-template-columns:minmax(260px,420px) 1fr; gap:16px; align-items:start; }
+  @media (max-width:800px){ .guia{ grid-template-columns:1fr; } }
+  .guia li { margin-bottom:6px; } footer { color:var(--suave); font-size:12px; padding:0 14px 20px; }
+
+  /* celular */
+  @media (max-width:640px){
+    header{ padding:8px 10px; } header h1{ font-size:16px; } #estado{ font-size:12px; min-width:0; flex-basis:100%; }
+    html, body{ max-width:100%; overflow-x:hidden; } main{ padding:8px; gap:8px; grid-template-columns:minmax(0,1fr) !important; }
+    .caja, .panel{ overflow-x:auto; min-width:0; } .caja{ padding:8px; border-radius:10px; }
+    .controles{ gap:6px; } .controles > *{ flex:1 1 44%; } button, select, .boton{ padding:10px 8px; font-size:15px; text-align:center; min-height:44px; }
+    .controles label[style]{ flex-basis:100%; } .tira{ grid-template-columns:repeat(2,1fr); }
+    table.metricas{ font-size:12px; } .metricas .fuente{ display:none; } .pestanas{ padding:0 8px; } .panel{ margin:8px; }
+    .escenario{ aspect-ratio:auto; min-height:200px; } #lienzo{ width:100%; height:auto; }
+  }
+  .controles.yt.web-off #ytEnlace, .controles.yt.web-off #ytBoton{ display:none; }
+  @media (max-width:640px){
+    main > section.caja:first-child{ display:flex; flex-direction:column; }
+    main > section.caja:first-child > .escenario, main > section.caja:first-child > #contadores, main > section.caja:first-child > .vis{ order:-1; margin-bottom:8px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎾 Tenis Visión · <span>Analizador de golpes</span> <small id="version" style="color:#64748b;font-size:12px"></small></h1>
+  <div id="estado">Elige una fuente: tu cámara o un video grabado.</div>
+</header>
+
+<main>
+  <section class="caja">
+    <div class="controles">
+      <button class="principal" id="btnCamara">📷 Usar cámara</button>
+      <select id="camaras" title="Cámara"></select>
+      <label class="boton" for="archivo">🎬 Analizar video</label><input type="file" id="archivo" accept="video/*">
+      <button id="btnGrabar" disabled title="Graba la cámara (o el análisis con dibujo) y guarda el video">⏺ Grabar</button>
+      <button id="btnDemo" title="Video de ejemplo de Coldeportes (CC BY-SA 2.5 CO)">▶ Demo</button>
+      <button id="btnPausa">⏯</button>
+      <label style="font-size:13px" title="Procesa todos los cuadros del video: más preciso en computadores lentos"><input type="checkbox" id="cuadroACuadro"> cuadro a cuadro</label>
+      <select id="fpsVideo" title="Cuadros por segundo del video (para cuadro a cuadro)"><option value="30" selected>30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="240">240 fps</option></select>
+      <select id="velocidadVideo" title="Velocidad del video"><option value="0.25">0,25×</option><option value="0.5" selected>0,5×</option><option value="1">1×</option></select>
+      <select id="golpe" title="Qué golpe analizar"><option value="auto">Golpe: automático</option><option value="derecha">Derecha</option><option value="reves">Revés (1 o 2 manos)</option><option value="saque">Saque</option><option value="volea_derecha">Volea de derecha</option><option value="volea_reves">Volea de revés</option><option value="remate">Remate</option></select>
+      <select id="mano" title="Mano dominante"><option value="diestro">Diestro</option><option value="zurdo">Zurdo</option></select>
+      <select id="modelo" title="Modelo de pose"><option value="lite">Pose rápida</option><option value="full">Pose precisa (baja 9 MB de internet)</option></select>
+    </div>
+    <div class="controles grab">
+      <label title="Si está marcado, el video guardado incluye el esqueleto y los ángulos"><input type="checkbox" id="grabarDibujo"> grabar con dibujo</label>
+      <label><input type="checkbox" id="autoGuardar" checked> guardar al detener</label>
+      <span id="grabacionLista" hidden>🎞 <span id="grabacionInfo"></span> <button id="btnGuardarGrab">⬇ Guardar</button> <button id="btnAnalizarGrab">🔍 Analizar grabación</button></span>
+    </div>
+    <div class="controles yt web-off">
+      <input id="ytEnlace" type="url" placeholder="Enlaces de YouTube/Instagram: solo en la versión de computador">
+      <button id="ytBoton" disabled>▶ Analizar enlace</button>
+      <div id="ytAviso" class="fuente"></div>
+    </div>
+    <div class="escenario"><canvas id="lienzo" width="1280" height="720"></canvas><div id="destello"></div></div>
+    <video id="video" playsinline muted></video>
+    <div id="contadores"></div>
+    <div class="vis">
+      <label><input type="checkbox" data-vis="esqueleto" checked> esqueleto</label>
+      <label><input type="checkbox" data-vis="angulos" checked> ángulos</label>
+      <label><input type="checkbox" data-vis="pelota" checked> pelota</label>
+      <label><input type="checkbox" data-vis="raqueta" checked> raqueta</label>
+      <label><input type="checkbox" data-vis="rostro" checked> rostro</label>
+    </div>
+  </section>
+  <section class="caja"><div id="ultimo"></div></section>
+</main>
+
+<nav class="pestanas">
+  <button data-p="pHistorial" class="activa">📋 Historial</button>
+  <button data-p="pProgreso">📈 Progreso</button>
+  <button data-p="pAjustes">⚙️ Ajustes y referencias</button>
+  <button data-p="pGuia">📐 Cómo poner la cámara</button>
+</nav>
+
+<section class="panel caja" id="pHistorial">
+  <div class="controles">
+    <button id="btnNueva">➕ Nueva sesión</button>
+    <button id="btnCSV">⬇ CSV</button><button id="btnJSON">⬇ JSON</button>
+    <label style="font-size:13px"><input type="checkbox" id="todas"> todas las sesiones</label>
+    <label class="boton" for="importar">⬆ Importar JSON</label><input type="file" id="importar" accept=".json,application/json">
+    <button id="btnBorrar">🗑 Borrar historial</button>
+  </div>
+  <div id="tablaHistorial"></div>
+  <p class="fuente">El historial se guarda solo en este navegador. Descarga el JSON para tenerlo en otro equipo.</p>
+</section>
+
+<section class="panel caja" id="pProgreso" hidden>
+  <div class="controles"><select id="metricaProgreso"></select></div>
+  <canvas class="grafica" id="graficaSesion"></canvas>
+  <canvas class="grafica" id="graficaSesiones"></canvas>
+  <p class="fuente">Verde = dentro del rango de referencia · naranja = fuera · amarillo = sin rango definido.</p>
+</section>
+
+<section class="panel caja" id="pAjustes" hidden>
+  <div class="ops"><label>Ver y editar las referencias de <select id="refGolpe"></select></label></div>
+  <h3>Rangos de referencia <small>Derecha: tabla del agente de Biomecánica. Revés y saque: tablas de referencias de biomecanica_3d v0.9. Voleas: Katsumi 2026 y Chao 2008. Remate: sin fuente numérica (no se juzga). Tabla de la derecha (<a style="color:#facc15" href="https://cursor.com/canvas/store-f910ec2c-e620-43c4-8df2-97644cd660c8/9ddd4620-4094-4157-8757-63bc30fbb46f" target="_blank">página del drive</a>). Donde dice "sin rango" no hay dato verificado: pon el tuyo.</small></h3>
+  <table class="metricas"><thead><tr><th>Medida y fuente</th><th>mín</th><th>máx</th><th></th></tr></thead><tbody id="tablaRefs"></tbody></table>
+  <p class="fuente" id="avisoRefs"></p>
+  <div class="ops"><label>Derecha · tipo de apoyo (cambia el rango de cadera, Martin 2020) <select id="op_apoyo"></select></label>
+    <label>Saque · técnica de pies (cambia el rango de extensión de rodilla, Reid 2008) <select id="op_saquePie"></select></label></div>
+  <h3 style="margin-top:16px">Detección del golpe</h3>
+  <div class="ops">
+    <label>Umbral de velocidad (troncos/s) <input type="number" step="0.1" id="op_umbralVelocidad"></label>
+    <label>Tiempo mínimo entre golpes (s) <input type="number" step="0.1" id="op_refractario"></label>
+    <label>Pelota/raqueta cada N cuadros <input type="number" step="1" min="1" id="op_objetosCadaN"></label>
+    <label>Confianza pelota/raqueta <input type="number" step="0.05" id="op_umbralObjetos"></label>
+    <label title="Si el video es cámara lenta, cuántas veces más lento que la realidad (ej. 4). Corrige duraciones y velocidades.">Cámara lenta ×<input type="number" step="0.5" min="1" id="op_lentitud"></label>
+    <label><input type="checkbox" id="op_contarDudosos"> con un golpe elegido, analizar también movimientos dudosos</label>
+  </div>
+  <h3 style="margin-top:12px">Clasificación del golpe <small>Umbrales de detección (no son de técnica). Si la app confunde golpes, ajústalos o elige el golpe a mano arriba.</small></h3>
+  <div class="ops">
+    <label title="Muñeca por encima de la nariz en el impacto, en troncos">Saque/remate si la muñeca está &gt; <input type="number" step="0.05" id="op_umbralArriba"> troncos sobre la nariz</label>
+    <label title="Recorrido de la muñeca en la imagen, relativo a la cadera, desde 0,3 s antes del swing hasta el fin del golpe">Volea si la muñeca recorre &lt; <input type="number" step="0.1" id="op_umbralVolea"> troncos</label>
+    <label>Revés a dos manos si las muñecas están a &lt; <input type="number" step="0.05" id="op_umbralDosManos"> troncos</label>
+    <label>Remate (no saque) si la cadera se desplaza &gt; <input type="number" step="0.1" id="op_umbralDesplazamiento"> troncos</label>
+    <label title="Distancia entre muñecas (troncos) durante el backswing: si es menor, las dos manos van juntas → revés">Revés si las muñecas van a &lt; <input type="number" step="0.05" id="op_umbralManosJuntas"> troncos en el backswing</label>
+    <label title="Picos con menos recorrido de muñeca en la imagen no se cuentan como golpe">Ignorar picos con recorrido &lt; <input type="number" step="0.1" id="op_umbralCamino"> troncos</label>
+    <label title="Tras un golpe, un pico más lento dentro de este tiempo se trata como recuperación, no como golpe">Recuperación tras un golpe: <input type="number" step="0.1" id="op_recuperacion"> s</label>
+  </div>
+  <h3 style="margin-top:12px">Pelota, raqueta y rostro</h3>
+  <div class="ops">
+    <label><input type="checkbox" id="op_roiObjetos"> buscar pelota y raqueta cerca de la mano (recorte)</label>
+    <label><input type="checkbox" id="op_seguirPelota"> seguir la pelota entre cuadros</label>
+    <label><input type="checkbox" id="op_pelotaPorColor"> pelota por color y movimiento (respaldo)</label>
+    <label><input type="checkbox" id="op_rostroRecorte"> rostro en recorte de la cabeza</label>
+    <label>Detector <select id="op_modeloObjetos"><option value="lite0">rápido (EfficientDet-Lite0, incluido)</option><option value="lite2">preciso (EfficientDet-Lite2, baja 7,5 MB de internet; 2× más lento)</option></select></label>
+  </div>
+  <div class="controles" style="margin-top:10px"><button class="principal" id="btnGuardarAjustes">Guardar</button><button id="btnRestaurar">Restaurar valores de las fuentes</button></div>
+  <p class="fuente">Todas las fuentes usaron captura 3D con varias cámaras. Esta app usa una sola cámara (MediaPipe), así que la comparación es orientativa: sirve sobre todo para ver tu progreso contra ti mismo.</p>
+</section>
+
+<section class="panel caja" id="pGuia" hidden>
+  <div class="guia">
+    <svg viewBox="0 0 420 300" role="img" aria-label="Vista desde arriba: cámara a un lado del jugador">
+      <rect x="0" y="0" width="420" height="300" fill="#14532d" rx="10"/>
+      <line x1="30" y1="40" x2="390" y2="40" stroke="#fff" stroke-width="3"/><text x="160" y="30" fill="#fff" font-size="13">red ↑ (hacia donde golpeas)</text>
+      <line x1="30" y1="260" x2="390" y2="260" stroke="#fff" stroke-width="3"/><text x="150" y="285" fill="#fff" font-size="13">línea de fondo</text>
+      <circle cx="210" cy="215" r="16" fill="#facc15"/><text x="232" y="220" fill="#fff" font-size="13">tú</text>
+      <line x1="210" y1="215" x2="235" y2="190" stroke="#f472b6" stroke-width="5"/>
+      <rect x="40" y="200" width="34" height="26" rx="4" fill="#38bdf8"/><polygon points="74,206 96,196 96,230 74,220" fill="#38bdf8"/>
+      <text x="22" y="246" fill="#bae6fd" font-size="12">cámara a ~1 m de altura</text>
+      <line x1="100" y1="213" x2="190" y2="213" stroke="#bae6fd" stroke-dasharray="6 5" stroke-width="2"/>
+      <text x="108" y="206" fill="#bae6fd" font-size="13">3 a 5 m</text>
+      <path d="M96 196 L210 120 M96 230 L210 300" stroke="#bae6fd" stroke-opacity=".35" stroke-width="2" fill="none"/>
+    </svg>
+    <ol>
+      <li><b>De lado:</b> la cámara mira tu costado, perpendicular a la dirección del golpe (la red queda a un lado de la imagen). Así se ven bien el punto de impacto delante del cuerpo y la flexión de rodillas.</li>
+      <li><b>Distancia:</b> 3 a 5 m. Tienes que caber entero, de pies a cabeza, con la raqueta estirada y algo de margen.</li>
+      <li><b>Altura:</b> a la altura de la cadera (≈1 m), horizontal (no inclinada), en modo apaisado.</li>
+      <li><b>Luz:</b> evita el sol o un bombillo detrás de ti. Ropa que contraste con el fondo ayuda.</li>
+      <li><b>Mano:</b> elige Diestro o Zurdo arriba antes de empezar.</li>
+      <li><b>Golpe:</b> deja "Golpe: automático" o elige el golpe que vas a practicar (así no se confunde). Para saque y remate deja espacio arriba de la cabeza en la imagen.</li>
+      <li><b>Prueba:</b> haz 3 o 4 golpes de sombra (sin bola). Si no se cuentan, baja el "umbral de velocidad" en Ajustes; si cuenta movimientos que no son golpes, súbelo.</li>
+      <li><b>Celular:</b> graba el video con el celular de lado (mejor a 60 fps) y ábrelo aquí con "Analizar video".</li>
+    </ol>
+  </div>
+</section>
+<footer>Datos y video se procesan solo en tu equipo; nada se sube a internet (la página y los modelos se descargan una vez y quedan guardados en el navegador). Video demo: “EVD-tenis-003”, Coldeportes, CC BY-SA 2.5 CO, Wikimedia Commons. Código y licencias: README.md.</footer>
+<script src="tenis.bundle.js"></script>
+</body>
+</html>
