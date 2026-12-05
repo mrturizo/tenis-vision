@@ -5,7 +5,7 @@
 // pelota se ven más grandes), la pelota se sigue en el tiempo (filtro alfa-beta) y el rostro se
 // busca en un recorte de la cabeza que da la pose, con suavizado.
 
-import { SeguidorRaqueta } from "./raqueta.js";
+import { SeguidorRaqueta, recorteRaqueta } from "./raqueta.js";
 
 const VER = "1.2.3";
 const CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
@@ -128,15 +128,20 @@ export class Detectores {
     try { this.rostroCerca = (await crearConRespaldo(mp.FaceDetector, fileset, opR(f.modelos.rostro_corto), cpu)).tarea; } catch { this.rostroCerca = this.rostro; }
     progreso("Cargando detector de pelota y raqueta…");
     const rutaObj = this.op.modeloObjetos === "lite2" ? f.modelos.objetos_lite2 : f.modelos.objetos;
-    this.objetos = (await crearConRespaldo(mp.ObjectDetector, fileset, {
+    // EfficientDet-Lite0/Lite2 del zip y del CDN son int8. En el navegador el delegate GPU
+    // crea el grafo pero devuelve cero cajas (la pose y el rostro, en float16, sí van en GPU).
+    // Por eso pelota y raqueta van siempre en CPU (XNNPACK), en computador y en Android.
+    const obj = await crearConRespaldo(mp.ObjectDetector, fileset, {
       baseOptions: { modelAssetPath: rutaObj }, runningMode: "IMAGE",
       scoreThreshold: 0.1, maxResults: 8, // el filtro real se aplica después, por clase (la raqueta sigue con umbral bajo si ya estaba siendo seguida)
       categoryAllowlist: ["sports ball", "tennis racket"],
-    }, cpu)).tarea;
+    }, true);
+    this.objetos = obj.tarea; this.delegadoObjetos = obj.delegado;
     this.lienzoColor = document.createElement("canvas");
     this.lienzoRoi = document.createElement("canvas");
     this.lienzoCabeza = document.createElement("canvas");
-    progreso(`Listo (${f.origen}, ${this.delegado})`);
+    this.lienzoCompleto = document.createElement("canvas");
+    progreso(`Listo (${f.origen}, pose ${this.delegado}, objetos ${this.delegadoObjetos})`);
   }
 
   /** Recorta un cuadrado de la fuente en un lienzo. Devuelve {lienzo, x0, y0, k} (k = px fuente por px recorte). */
@@ -148,6 +153,16 @@ export class Detectores {
     const c = lienzo.getContext("2d"); c.fillStyle = "#000"; c.fillRect(0, 0, s, s);
     c.drawImage(fuente, x0, y0, lado, lado, 0, 0, s, s);
     return { lienzo, x0, y0, k: lado / s };
+  }
+
+  /** Copia del cuadro completo, reducida a 640 px en el lado largo, para el detector de objetos.
+   *  No se le pasa el <video>: tras la pose, el cuadro de la cámara a veces llega vacío al segundo modelo. */
+  prepararCompleto(fuente, W, H) {
+    const escala = Math.min(1, 640 / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * escala)), h = Math.max(1, Math.round(H * escala));
+    const lienzo = this.lienzoCompleto; lienzo.width = w; lienzo.height = h;
+    lienzo.getContext("2d").drawImage(fuente, 0, 0, w, h);
+    return { lienzo, x0: 0, y0: 0, k: W / w };
   }
 
   /** Procesa un cuadro. tMs debe crecer siempre. Devuelve {pose, mundo, rostros, pelota, raqueta}. */
@@ -194,23 +209,30 @@ export class Detectores {
     if (this.cuadro % this.op.objetosCadaN === 0) {
       this.corridasObjetos++;
       const usarRoi = this.op.roiObjetos !== false && pose && muneca;
-      const completo = !usarRoi || this.corridasObjetos % 3 === 0; // cada 3 corridas, también el cuadro completo
       const lista = [];
-      try {
-        if (usarRoi) {
-          const rc = this.recortar(this.lienzoRoi, fuente, muneca.x, muneca.y, 4.4 * tronco, W, H);
-          for (const d of this.objetos.detect(rc.lienzo).detections ?? []) {
-            const c = d.categories?.[0], b = d.boundingBox; if (!c) continue;
-            lista.push({ clase: c.categoryName, score: c.score, x: rc.x0 + (b.originX + b.width / 2) * rc.k, y: rc.y0 + (b.originY + b.height / 2) * rc.k, w: b.width * rc.k, h: b.height * rc.k, origen: "modelo (recorte)", min: c.categoryName === "sports ball" ? 0.27 : 0.2 });
-          }
+      const volcar = (dets, map, origen) => {
+        for (const d of dets ?? []) {
+          const c = d.categories?.[0], b = d.boundingBox; if (!c || !b) continue;
+          lista.push({ clase: c.categoryName, score: c.score, x: map.x0 + (b.originX + b.width / 2) * map.k, y: map.y0 + (b.originY + b.height / 2) * map.k, w: b.width * map.k, h: b.height * map.k, origen, min: this.op.umbralObjetos });
         }
-        if (completo) {
-          for (const d of this.objetos.detect(fuente).detections ?? []) {
-            const c = d.categories?.[0], b = d.boundingBox; if (!c) continue;
-            lista.push({ clase: c.categoryName, score: c.score, x: b.originX + b.width / 2, y: b.originY + b.height / 2, w: b.width, h: b.height, origen: "modelo", min: this.op.umbralObjetos });
-          }
-        }
-      } catch {}
+      };
+      let raquetaEnRecorte = false;
+      const correr = (fn) => { try { fn(); } catch (e) { if (!this.avisoObjetos) { this.avisoObjetos = true; console.warn("Detector de objetos", e); } } };
+      if (usarRoi) correr(() => {
+        const visible = (p) => p && (p.visibility ?? 1) > 0.3;
+        const P = (p) => ({ x: p.x * W, y: p.y * H });
+        const iCodo = this.op.mano === "zurdo" ? 13 : 14, iMano = this.op.mano === "zurdo" ? 19 : 20;
+        const geom = recorteRaqueta({ muneca, codo: visible(pose[iCodo]) ? P(pose[iCodo]) : null, mano: visible(pose[iMano]) ? P(pose[iMano]) : null, tronco, W, H });
+        const mapa = this.recortar(this.lienzoRoi, fuente, geom.cx, geom.cy, geom.lado, W, H);
+        volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo (recorte)");
+        raquetaEnRecorte = lista.some((o) => o.clase === "tennis racket" && o.score >= o.min);
+      });
+      // Cuadro completo (lienzo, no el video) si el recorte no vio la raqueta —cabeza grande, de frente,
+      // parcialmente fuera del recorte— y cada 4 corridas para la pelota lejos de la mano.
+      if (!usarRoi || !raquetaEnRecorte || this.corridasObjetos % 4 === 0) correr(() => {
+        const mapa = this.prepararCompleto(fuente, W, H);
+        volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo");
+      });
       this.ultimosObjetos = lista.filter((o) => o.score >= o.min);
       this.raquetasCand = lista.filter((o) => o.clase === "tennis racket"); // todas (≥ 0,1): las filtra el seguidor de raqueta
       if (this.ultimosObjetos.some((o) => o.clase === "sports ball")) this.corridasConPelota = (this.corridasConPelota ?? 0) + 1;

@@ -1,7 +1,7 @@
 // Pruebas de src/raqueta.js (Node ≥ 18):  node --test tests/raqueta.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { salidaRayo, estimarPunta, SeguidorRaqueta } from "../src/raqueta.js";
+import { salidaRayo, estimarPunta, SeguidorRaqueta, recorteRaqueta, puntoCercaDeCaja } from "../src/raqueta.js";
 
 const cerca = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} ≉ ${b}`);
 
@@ -43,6 +43,36 @@ test("SeguidorRaqueta: se mueve con la muñeca entre corridas y se mantiene poca
   assert.equal(s.actualizar([], true, { x: 110, y: 100 }, otra, null, T).origen, "seguida"); // 1.ª perdida
   assert.equal(s.actualizar([], true, { x: 110, y: 100 }, otra, null, T).origen, "seguida"); // 2.ª
   assert.equal(s.actualizar([], true, { x: 110, y: 100 }, otra, null, T), null);             // 3.ª: se suelta
+});
+
+test("recorteRaqueta: la cabeza grande queda dentro, aunque se salga del cuadrado viejo centrado en la muñeca", () => {
+  const W = 1280, H = 720, tronco = 90;
+  const codo = { x: 700, y: 520 }, muneca = { x: 860, y: 360 }, mano = { x: 910, y: 310 };
+  const dx = mano.x - muneca.x, dy = mano.y - muneca.y, L = Math.hypot(dx, dy);
+  const cabeza = { x: muneca.x + (dx / L) * 280, y: muneca.y + (dy / L) * 280 }; // más allá del mango
+  const ladoViejo = 4.4 * tronco;
+  assert.ok(Math.hypot(cabeza.x - muneca.x, cabeza.y - muneca.y) > ladoViejo / 2, "el caso de prueba tiene que salirse del recorte viejo");
+  const r = recorteRaqueta({ muneca, codo, mano, tronco, W, H });
+  assert.equal(r.deFrente, false);
+  assert.ok(puntoCercaDeCaja(cabeza, { x: r.cx, y: r.cy, w: r.lado, h: r.lado }, 0), "la cabeza entra en el recorte nuevo");
+  assert.ok(puntoCercaDeCaja(muneca, { x: r.cx, y: r.cy, w: r.lado, h: r.lado }, 0), "la muñeca sigue dentro");
+  assert.ok(r.cx >= 0 && r.cy >= 0 && r.cx <= W && r.cy <= H);
+});
+
+test("recorteRaqueta: raqueta de frente (antebrazo corto) agranda el recorte", () => {
+  const r = recorteRaqueta({ muneca: { x: 400, y: 300 }, codo: { x: 410, y: 320 }, tronco: 120, W: 1280, H: 720 });
+  assert.equal(r.deFrente, true);
+  assert.ok(r.lado >= 6.5 * 120);
+});
+
+test("SeguidorRaqueta: acepta una raqueta grande cuya cabeza está lejos pero el mango toca la muñeca", () => {
+  const s = new SeguidorRaqueta();
+  // centro a 320 px (> 2,5 troncos de 100): el radio viejo la descartaba; el borde de la caja toca la mano
+  const grande = { x: 520, y: 100, w: 640, h: 100, score: 0.6, min: 0.2 };
+  const mun = { x: 200, y: 100 };
+  assert.ok(Math.hypot(grande.x - mun.x, grande.y - mun.y) > 2.5 * 100);
+  assert.ok(puntoCercaDeCaja(mun, grande, 0));
+  assert.ok(s.actualizar([grande], true, mun, { x: 80, y: 100 }, null, 100));
 });
 
 test("SeguidorRaqueta: no mantiene una caja de baja confianza", () => {

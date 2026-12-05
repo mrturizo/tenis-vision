@@ -65,7 +65,7 @@ async function asegurarDetectores() {
   const nuevo = new Detectores(op); nuevo.modelo = op.modeloPose;
   await nuevo.iniciar(estado);
   detectores = nuevo;
-  stats.origen = detectores.origen; stats.delegado = detectores.delegado;
+  stats.origen = detectores.origen; stats.delegado = detectores.delegado; stats.delegadoObjetos = detectores.delegadoObjetos || "CPU";
 }
 function reiniciarSesion(meta) {
   detector = new DetectorGolpes(op); previo = null; tAnterior = -1; dibujante.estela = [];
@@ -311,7 +311,7 @@ function procesarCuadro(t) {
   stats.conPelotaSeguida = (stats.conPelotaSeguida ?? 0) + (det.pelota?.origen === "seguida" ? 1 : 0);
   const seg = (performance.now() - stats.inicio) / 1000;
   stats.fps = stats.cuadros / Math.max(seg, 1e-3);
-  if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} · pose ${pct(stats.conPose)} · pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) · raqueta ${pct(stats.conRaqueta)} · rostro ${pct(stats.conRostro)} · ${modo === "camara" ? stats.fps.toFixed(0) + " fps" : ""} · ${stats.origen}/${stats.delegado}`;
+  if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} · pose ${pct(stats.conPose)} · pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) · raqueta ${pct(stats.conRaqueta)} · rostro ${pct(stats.conRostro)} · ${modo === "camara" ? stats.fps.toFixed(0) + " fps · " : ""}${stats.origen} · pose ${stats.delegado} · objetos ${stats.delegadoObjetos || "CPU"} · v${VERSION}`;
 }
 function resumenGolpes() {
   const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -466,8 +466,11 @@ renderUltimo(null); renderHistorial(); renderAjustes();
 if (!window.isSecureContext || !navigator.mediaDevices) estado("⚠ " + explicarErrorCamara(null));
 else if (location.protocol === "file:") estado("Abriste el archivo directo: la cámara funciona, pero Chrome puede pedir permiso cada vez y los enlaces de YouTube no. Para todo, usa iniciar_windows.bat.");
 listarCamaras(); revisarServidor();
-if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http"))
-  navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker:", e.message));
+if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  // Si ya había un worker viejo, al tomar el control la página se recarga: nadie se queda en la versión anterior.
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch((e) => console.warn("service worker:", e.message));
+}
 
 // Automatización para pruebas: ?video=URL&vel=1
 if (q.get("cuadro")) $("#cuadroACuadro").checked = true;

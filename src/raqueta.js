@@ -13,6 +13,48 @@
 const grados = (rad) => (rad * 180) / Math.PI;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/**
+ * Cuadrado donde buscar la raqueta, en píxeles de la imagen.
+ * No se centra en la muñeca: la cabeza está más allá, en la dirección del antebrazo,
+ * y de frente (cuerdas hacia la cámara) la caja es grande y se sale de un recorte chico.
+ * `deFrente` = el antebrazo casi no se ve en la imagen (apunta a la cámara): el recorte crece.
+ * La muñeca queda dentro del cuadrado. Devuelve {cx, cy, lado, deFrente}.
+ */
+export function recorteRaqueta({ muneca, codo = null, mano = null, tronco = 100, W = 1280, H = 720 } = {}) {
+  const T = Math.max(10, tronco || 100);
+  let dirx = 0, diry = -1, ante = 0;
+  if (codo) {
+    dirx = muneca.x - codo.x; diry = muneca.y - codo.y;
+    ante = Math.hypot(dirx, diry);
+    if (ante > 1) { dirx /= ante; diry /= ante; } else { dirx = 0; diry = -1; }
+  }
+  if (mano) {
+    const hx = mano.x - muneca.x, hy = mano.y - muneca.y, hL = Math.hypot(hx, hy);
+    if (hL > 6) { dirx = hx / hL; diry = hy / hL; }
+  }
+  const deFrente = ante > 0 && ante < 0.55 * T;
+  const empuje = deFrente ? 0.35 * T : Math.max(0.85 * Math.max(ante, 0.35 * T), 0.45 * T);
+  let cx = muneca.x + dirx * empuje, cy = muneca.y + diry * empuje;
+  let lado = deFrente
+    ? Math.max(6.5 * T, 0.72 * Math.max(W, H))
+    : Math.max(5.2 * T, 3.6 * Math.max(ante, 1), empuje * 2 + 2.4 * Math.max(ante, 0.4 * T));
+  lado = Math.min(Math.max(W, H), Math.max(48, lado));
+  const mitad = lado / 2;
+  const limitar = (v, borde) => Math.min(Math.max(v, Math.min(mitad, borde)), Math.max(mitad, borde));
+  cx = limitar(cx, W - mitad); cy = limitar(cy, H - mitad);
+  if (Math.abs(cx - muneca.x) > mitad * 0.9 || Math.abs(cy - muneca.y) > mitad * 0.9) {
+    cx = limitar(muneca.x, W - mitad); cy = limitar(muneca.y, H - mitad);
+  }
+  return { cx, cy, lado, deFrente };
+}
+
+/** true si el punto cae dentro de la caja o a ≤ holgura px del borde (la muñeca en el mango). */
+export function puntoCercaDeCaja(p, caja, holgura) {
+  const dx = Math.max(0, Math.abs(p.x - caja.x) - caja.w / 2);
+  const dy = Math.max(0, Math.abs(p.y - caja.y) - caja.h / 2);
+  return Math.hypot(dx, dy) <= holgura;
+}
+
 /** Punto donde el rayo (o + t·d, t ≥ 0) sale de la caja {x,y,w,h} (centro y tamaño). null si no la cruza. */
 export function salidaRayo(o, d, caja) {
   const x0 = caja.x - caja.w / 2, x1 = caja.x + caja.w / 2, y0 = caja.y - caja.h / 2, y1 = caja.y + caja.h / 2;
@@ -53,7 +95,8 @@ function mezclarAngulo(a, b, w) {
 
 /**
  * Sigue la raqueta de la mano dominante.
- *  - Solo acepta cajas a ≤ `radio` troncos de una muñeca (descarta raquetas de otras personas o del fondo).
+ *  - Solo acepta cajas cerca de una muñeca: el centro a ≤ `radio` troncos, o la muñeca junto al borde de la caja
+ *    (raqueta grande de frente, cuyo centro queda lejos de la mano). Descarta las del fondo.
  *  - Una caja de baja confianza (≥ umbralContinuar) se acepta si cae cerca de donde se espera la raqueta.
  *  - Si el detector no la ve, la mantiene unos cuadros (máx. `maxPerdidas` corridas) moviéndola con la muñeca (origen "seguida"),
  *    pero solo si la última detección tenía confianza ≥ `minHold`: en las pruebas, mantener cajas de baja confianza inventaba raquetas (carteles, brazos).
@@ -73,7 +116,9 @@ export class SeguidorRaqueta {
     if (!muneca) { this.e = null; return null; }
     const T = tronco ?? 100;
     if (frescos) {
-      const cerca = (o) => Math.min(dist(o, muneca), otraMuneca ? dist(o, otraMuneca) : Infinity) <= this.radio * T;
+      // Cerca del centro (raqueta chica) o con la muñeca junto a la caja (raqueta grande, de frente:
+      // el centro de la cabeza queda lejos de la mano y el radio fijo la descartaba).
+      const cerca = (o) => [muneca, otraMuneca].filter(Boolean).some((p) => dist(o, p) <= this.radio * T || puntoCercaDeCaja(p, o, 0.85 * T));
       const esperada = this.e ? { x: muneca.x + this.e.dx, y: muneca.y + this.e.dy } : null;
       let mejor = null, mejorPts = -Infinity;
       for (const o of cands) {
