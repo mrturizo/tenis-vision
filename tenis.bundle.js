@@ -1,7 +1,7 @@
 /* Tenis Visión — generado desde src/. No editar a mano. */
 (() => {
   // src/config.js
-  var VERSION = "0.6.0";
+  var VERSION = "0.8.0";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -1017,14 +1017,17 @@
     y1 = 0,
     tam0 = 0,
     tam1 = 0,
-    diametro = DIAMETRO_PELOTA_M
+    diametro = DIAMETRO_PELOTA_M,
+    cmPorPx = null
   } = {}) {
     const dt = t1 - t0;
     if (!(distanciaM > 0) || !(dt > 0) || !Number.isFinite(dt))
       return { kmh: NaN, ms: NaN, caminoM: NaN, dt: dt || 0, dImagenM: 0 };
     let dImagenM = 0;
+    const pix = Math.hypot((x1 ?? 0) - (x0 ?? 0), (y1 ?? 0) - (y0 ?? 0));
     const tam = tam0 > 1 && tam1 > 1 ? (tam0 + tam1) / 2 : 0;
-    if (tam > 0) dImagenM = Math.hypot((x1 ?? 0) - (x0 ?? 0), (y1 ?? 0) - (y0 ?? 0)) * (diametro / tam);
+    if (cmPorPx > 0) dImagenM = pix * (cmPorPx / 100);
+    else if (tam > 0) dImagenM = pix * (diametro / tam);
     if (dImagenM > distanciaM) dImagenM = distanciaM;
     const caminoM = Math.hypot(distanciaM, dImagenM);
     const ms = caminoM / dt;
@@ -1059,7 +1062,8 @@
     homografia = null,
     minVuelo = 0.08,
     maxVuelo = 1.5,
-    caidaTamano = 0.85
+    caidaTamano = 0.85,
+    cmPorPx = null
   } = {}) {
     const crudas = (muestras || []).filter((m) => m && Number.isFinite(m.t) && Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.tam) && m.tam > 0).slice().sort((a, b) => a.t - b.t);
     if (crudas.length < 4) return [];
@@ -1114,7 +1118,8 @@
           x1: b.x,
           y1: b.y,
           tam0: a.tam,
-          tam1: b.tam
+          tam1: b.tam,
+          cmPorPx
         });
         if (!(vel.kmh <= 180)) continue;
         const uv = homografia ? aplicarHomografia(homografia, b.x, b.y) : null;
@@ -1175,8 +1180,8 @@
     const r = resumen || resumenPared([]);
     const aviso = r.golpes ? "" : `<p class="vacio">${terminado ? "No separ\xE9 golpes. Revisa que la pelota se vea amarilla y en movimiento, que las 4 esquinas rodeen la pared y que los fps sean los del video." : "Cuando el an\xE1lisis avance, aqu\xED aparecen los golpes, la velocidad estimada y el mapa de la pared."}</p>`;
     const sinLado = r.indeterminados ? `<small>sin lado: ${r.indeterminados} (no se ve\xEDan los hombros)</small>` : "";
-    const dist2 = Number.isFinite(distancia) ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(distancia)} m` : "\u2013";
-    return `<h3>Pr\xE1ctica contra la pared <small>estimaci\xF3n de la c\xE1mara \xB7 distancia ${dist2} \xB7 cuadro ${cuadro} / ${total || "\u2013"}</small></h3>
+    const dist4 = Number.isFinite(distancia) ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(distancia)} m` : "\u2013";
+    return `<h3>Pr\xE1ctica contra la pared <small>estimaci\xF3n de la c\xE1mara \xB7 distancia ${dist4} \xB7 cuadro ${cuadro} / ${total || "\u2013"}</small></h3>
     <div class="tablero">
       <div class="kpi"><h4>golpes</h4><div class="grande">${r.golpes}</div></div>
       <div class="kpi"><h4>derecha / rev\xE9s</h4><div class="grande">${r.derechas} / ${r.reveses}</div>${sinLado}</div>
@@ -1359,19 +1364,19 @@
       const puerta = 2.5 * escala;
       if (this.p) {
         const dt = Math.max(1e-3, t - this.p.t);
-        const px = this.p.x + this.p.vx * dt, py = this.p.y + this.p.vy * dt;
-        if (med && Math.hypot(med.x - px, med.y - py) < puerta) {
-          const rx = med.x - px, ry = med.y - py, a = 0.75, b = 0.35;
-          this.p = { x: px + a * rx, y: py + a * ry, vx: this.p.vx + b * rx / dt, vy: this.p.vy + b * ry / dt, t, w: med.w, h: med.h, perdidos: 0, n: this.p.n + 1 };
+        const px2 = this.p.x + this.p.vx * dt, py = this.p.y + this.p.vy * dt;
+        if (med && Math.hypot(med.x - px2, med.y - py) < puerta) {
+          const rx = med.x - px2, ry = med.y - py, a = 0.75, b = 0.35;
+          this.p = { x: px2 + a * rx, y: py + a * ry, vx: this.p.vx + b * rx / dt, vy: this.p.vy + b * ry / dt, t, w: med.w, h: med.h, perdidos: 0, n: this.p.n + 1 };
           return med;
         }
-        this.p = { ...this.p, x: px, y: py, t, perdidos: this.p.perdidos + 1 };
+        this.p = { ...this.p, x: px2, y: py, t, perdidos: this.p.perdidos + 1 };
         const confirmada = this.p.n >= 2 && this.p.perdidos <= maxPerdidos;
         if (!med) {
           if (this.p.perdidos > maxPerdidos) this.p = null;
-          return confirmada ? { x: px, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" } : null;
+          return confirmada ? { x: px2, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" } : null;
         }
-        if (this.p.n >= 3 && this.p.perdidos <= 2) return { x: px, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" };
+        if (this.p.n >= 3 && this.p.perdidos <= 2) return { x: px2, y: py, w: this.p.w, h: this.p.h, score: 0, origen: "seguida" };
       }
       if (med) {
         this.p = { x: med.x, y: med.y, vx: 0, vy: 0, t, w: med.w, h: med.h, perdidos: 0, n: 1 };
@@ -1648,9 +1653,9 @@
       c.height = h;
       const ctx2 = c.getContext("2d", { willReadFrequently: true });
       ctx2.drawImage(fuente, 0, 0, w, h);
-      const px = ctx2.getImageData(0, 0, w, h).data;
+      const px2 = ctx2.getImageData(0, 0, w, h).data;
       const gris = new Uint8Array(w * h);
-      for (let i = 0, p = 0; i < px.length; i += 4, p++) gris[p] = px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29 >> 8;
+      for (let i = 0, p = 0; i < px2.length; i += 4, p++) gris[p] = px2[i] * 77 + px2[i + 1] * 150 + px2[i + 2] * 29 >> 8;
       const prev = this.grisAnterior && this.grisAnterior.length === gris.length ? this.grisAnterior : null;
       this.grisAnterior = gris;
       if (soloActualizar || !prev) return null;
@@ -1664,7 +1669,7 @@
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
         const p = y * w + x, i = p * 4;
         if (Math.abs(gris[p] - prev[p]) < (this.modoPared ? 12 : 18)) continue;
-        const r = px[i], g = px[i + 1], b = px[i + 2];
+        const r = px2[i], g = px2[i + 1], b = px2[i + 2];
         const max = Math.max(r, g, b), min = Math.min(r, g, b);
         if (max < 110 || max - min < 70) continue;
         let hue;
@@ -1712,12 +1717,12 @@
     const { pose, mundo, W, H, pelota, raqueta } = det;
     if (!pose || !mundo) return null;
     const s = lados(mano);
-    const px = (i) => ({ x: pose[i].x * W, y: pose[i].y * H, visibility: pose[i].visibility });
-    const caderaC = mid(px(L.caderaI), px(L.caderaD));
-    const hombroC = mid(px(L.hombroI), px(L.hombroD));
+    const px2 = (i) => ({ x: pose[i].x * W, y: pose[i].y * H, visibility: pose[i].visibility });
+    const caderaC = mid(px2(L.caderaI), px2(L.caderaD));
+    const hombroC = mid(px2(L.hombroI), px2(L.hombroD));
     const tronco = norma2(sub(hombroC, caderaC));
     if (!(tronco > 5)) return null;
-    const muneca = px(s.muneca);
+    const muneca = px2(s.muneca);
     const rel = { x: (muneca.x - caderaC.x) / tronco, y: (muneca.y - caderaC.y) / tronco };
     const m = (i) => mundo[i];
     const cadMundo = mid(m(L.caderaI), m(L.caderaD));
@@ -1726,7 +1731,7 @@
     const mu = m(s.muneca);
     const ladoDom = ((mu.x - cadMundo.x) * ejeCadera.x + (mu.z - cadMundo.z) * ejeCadera.z) / nEje;
     const angHombros = anguloHorizontal(m(L.hombroI), m(L.hombroD));
-    const munecaNo = px(s.munecaNo), hombroDomPx = px(s.hombro), hombroNoPx = px(s.hombroNo), nariz = px(L.nariz);
+    const munecaNo = px2(s.munecaNo), hombroDomPx = px2(s.hombro), hombroNoPx = px2(s.hombroNo), nariz = px2(L.nariz);
     const hD = m(s.hombro), hN = m(s.hombroNo);
     const inclinacionHombros = Math.atan2(hN.y - hD.y, Math.hypot(hN.x - hD.x, hN.z - hD.z)) * 180 / Math.PI;
     const angCadera = anguloHorizontal(m(L.caderaI), m(L.caderaD));
@@ -2099,12 +2104,12 @@
     constructor() {
       this.estela = [];
     }
-    dibujar(ctx2, fuente, det, f, fase, vis2, mano) {
+    dibujar(ctx2, fuente, det, f, fase, vis4, mano) {
       const W = det.W, H = det.H;
       ctx2.drawImage(fuente, 0, 0, W, H);
       const k = Math.max(0.55, W / 640);
       const pose = det.pose;
-      if (vis2.rostro) {
+      if (vis4.rostro) {
         ctx2.strokeStyle = "#22d3ee";
         ctx2.lineWidth = 2 * k;
         for (const b of det.rostros) {
@@ -2121,7 +2126,7 @@
           etiqueta(ctx2, "rostro (pose)", cx - r, cy - r - 4 * k, "#22d3ee", k);
         }
       }
-      if (pose && vis2.esqueleto) {
+      if (pose && vis4.esqueleto) {
         const s = lados(mano);
         const brazo = /* @__PURE__ */ new Set([s.hombro, s.codo, s.muneca]);
         const col = COLOR_FASE[fase] || "#e2e8f0";
@@ -2144,7 +2149,7 @@
           ctx2.arc(p.x * W, p.y * H, 3 * k, 0, 7);
           ctx2.fill();
         }
-        if (f && vis2.angulos) {
+        if (f && vis4.angulos) {
           const t = (i, txt) => {
             const p = pose[i];
             etiqueta(ctx2, txt, p.x * W + 8 * k, p.y * H, "#fef08a", k);
@@ -2164,7 +2169,7 @@
         this.estela.forEach((p, i) => i ? ctx2.lineTo(p.x, p.y) : ctx2.moveTo(p.x, p.y));
         ctx2.stroke();
       }
-      if (det.raqueta && vis2.raqueta) {
+      if (det.raqueta && vis4.raqueta) {
         const r = det.raqueta, seguida = r.origen === "seguida";
         ctx2.strokeStyle = "#f472b6";
         ctx2.lineWidth = 3 * k;
@@ -2194,7 +2199,7 @@
         }
         etiqueta(ctx2, txt, r.x - r.w / 2, r.y - r.h / 2 - 4 * k, "#f472b6", k);
       }
-      if (det.pelota && vis2.pelota) {
+      if (det.pelota && vis4.pelota) {
         const p = det.pelota;
         ctx2.strokeStyle = "#a3e635";
         ctx2.lineWidth = 3 * k;
@@ -2552,6 +2557,752 @@
     ctx2.restore();
   }
 
+  // src/escala.js
+  var LARGO_RAQUETA_CM = 68.5;
+  var LINEAS_CANCHA = [
+    { clave: "fondo_dobles", nombre: "L\xEDnea de fondo completa (dobles)", cm: 1097 },
+    { clave: "fondo_individual", nombre: "L\xEDnea de fondo entre laterales de individuales", cm: 823 },
+    { clave: "cuadro_saque_ancho", nombre: "Ancho del cuadro de saque", cm: 411.5 },
+    { clave: "red_saque", nombre: "Red \u2192 l\xEDnea de saque", cm: 640 },
+    { clave: "saque_fondo", nombre: "L\xEDnea de saque \u2192 l\xEDnea de fondo", cm: 548.5 },
+    { clave: "pasillo", nombre: "Pasillo de dobles (ancho)", cm: 137 },
+    { clave: "largo_cancha", nombre: "Largo total de la cancha", cm: 2377 }
+  ];
+  var MIN_MUESTRAS_AUTO = 20;
+  var dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  var Calibracion = class _Calibracion {
+    constructor() {
+      this.limpiar();
+    }
+    limpiar() {
+      this.cmPorPx = null;
+      this.fuente = null;
+      this.refCm = null;
+      this.refPx = null;
+      this.puntos = null;
+      this.detalle = "";
+      this.aprox = false;
+    }
+    get ok() {
+      return Number.isFinite(this.cmPorPx) && this.cmPorPx > 0;
+    }
+    /** Dos puntos (px de la imagen) separados `cm` centímetros en la realidad. */
+    desdeDosPuntos(a, b, cm, fuente = "raqueta", detalle = "") {
+      const px2 = dist2(a, b);
+      if (!(px2 >= 8) || !(cm > 0)) throw new Error("Los dos puntos est\xE1n demasiado cerca o la medida no es v\xE1lida.");
+      this.cmPorPx = cm / px2;
+      this.fuente = fuente;
+      this.refCm = cm;
+      this.refPx = px2;
+      this.puntos = [a, b];
+      this.detalle = detalle;
+      this.aprox = false;
+      return this;
+    }
+    /** Largo en px de la raqueta estimado por el detector (ver MuestrasRaqueta). Siempre aproximado. */
+    desdeRaquetaAuto(est, cm = LARGO_RAQUETA_CM) {
+      if (!est || !(est.px > 8) || est.n < MIN_MUESTRAS_AUTO) throw new Error(`Faltan detecciones de la raqueta (hay ${est?.n ?? 0}, se necesitan ${MIN_MUESTRAS_AUTO}).`);
+      this.cmPorPx = cm / est.px;
+      this.fuente = "raqueta-auto";
+      this.refCm = cm;
+      this.refPx = est.px;
+      this.puntos = null;
+      this.detalle = `${est.n} detecciones`;
+      this.aprox = true;
+      return this;
+    }
+    aCm(px2) {
+      return this.ok && Number.isFinite(px2) ? px2 * this.cmPorPx : null;
+    }
+    /**
+     * Texto para una distancia en px. Con calibración: «59 cm» («≈59 cm» si es aproximada).
+     * Sin calibración: relativa al tronco («1,4× tronco»), o null si tampoco hay tronco.
+     */
+    texto(px2, troncoPx2 = null) {
+      if (!Number.isFinite(px2)) return null;
+      if (this.ok) return `${this.aprox ? "\u2248" : ""}${Math.round(px2 * this.cmPorPx)} cm`;
+      if (Number.isFinite(troncoPx2) && troncoPx2 > 10) return `${(px2 / troncoPx2).toFixed(1).replace(".", ",")}\xD7 tronco`;
+      return null;
+    }
+    resumen() {
+      if (!this.ok) return "sin calibrar";
+      const nom = { raqueta: "raqueta", cancha: "l\xEDnea de la cancha", "raqueta-auto": "raqueta detectada (aprox.)" }[this.fuente] ?? this.fuente;
+      return `${nom} \xB7 ${String(+this.refCm.toFixed(1)).replace(".", ",")} cm = ${Math.round(this.refPx)} px`;
+    }
+    aJSON() {
+      return this.ok ? { cmPorPx: this.cmPorPx, fuente: this.fuente, refCm: this.refCm, refPx: this.refPx, puntos: this.puntos, detalle: this.detalle, aprox: this.aprox } : null;
+    }
+    static desdeJSON(o) {
+      const c = new _Calibracion();
+      if (o && o.cmPorPx > 0) Object.assign(c, o);
+      return c;
+    }
+  };
+  var MuestrasRaqueta = class {
+    constructor(max = 300) {
+      this.max = max;
+      this.px = [];
+    }
+    limpiar() {
+      this.px = [];
+    }
+    agregar(r) {
+      if (!r || r.origen === "seguida" || !(r.w > 0) || !(r.h > 0)) return false;
+      this.px.push(Math.hypot(r.w, r.h));
+      if (this.px.length > this.max) this.px.shift();
+      return true;
+    }
+    estimacion() {
+      const n = this.px.length;
+      if (!n) return { px: null, n: 0 };
+      const s = [...this.px].sort((a, b) => a - b);
+      return { px: n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2, n };
+    }
+  };
+  var Suavizador = class {
+    constructor(n = 9) {
+      this.n = n;
+      this.v = /* @__PURE__ */ new Map();
+    }
+    agregar(clave, x) {
+      let a = this.v.get(clave);
+      if (!a) this.v.set(clave, a = []);
+      if (Number.isFinite(x)) {
+        a.push(x);
+        if (a.length > this.n) a.shift();
+      } else if (a.length) a.shift();
+      if (!a.length) return null;
+      const s = [...a].sort((p, q2) => p - q2), m = s.length;
+      return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
+    }
+    limpiar() {
+      this.v.clear();
+    }
+  };
+
+  // src/movil.js
+  var CONEXIONES3 = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [27, 29], [28, 30]];
+  var VIS = 0.4;
+  var vis = (p, m = VIS) => p && (p.visibility ?? 1) >= m;
+  var px = (p, W, H) => ({ x: p.x * W, y: p.y * H });
+  var dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  var COLORES = { objetivo: "#22c55e", hueso: "#facc15", articulacion: "#ef4444", raqueta: "#f59e0b", pelota: "#f472b6", calibracion: "#22d3ee" };
+  function cajaObjetivo(pose, W, H) {
+    if (!pose) return null;
+    const ps = pose.filter((p) => vis(p, 0.3)).map((p) => px(p, W, H));
+    if (ps.length < 8) return null;
+    let x0 = Math.min(...ps.map((p) => p.x)), x1 = Math.max(...ps.map((p) => p.x)), y0 = Math.min(...ps.map((p) => p.y)), y1 = Math.max(...ps.map((p) => p.y));
+    const mx = Math.max(0.12 * (x1 - x0), 0.04 * (y1 - y0)), my = 0.06 * (y1 - y0);
+    x0 = Math.max(0, x0 - mx);
+    x1 = Math.min(W, x1 + mx);
+    y0 = Math.max(0, y0 - 1.6 * my);
+    y1 = Math.min(H, y1 + my);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  function medidasCuadro(det, mano = "diestro") {
+    const W = det?.W, H = det?.H, pose = det?.pose, s = lados(mano);
+    const out = { brazo: null, pies: null, pelotaRaqueta: null, raqueta: null, tronco: null, anclas: {} };
+    if (pose) {
+      const [h, c, m] = [pose[s.hombro], pose[s.codo], pose[s.muneca]];
+      if (vis(h) && vis(c) && vis(m)) {
+        const [H2, C2, M2] = [h, c, m].map((p) => px(p, W, H));
+        out.brazo = dist3(H2, C2) + dist3(C2, M2);
+        out.anclas.brazo = C2;
+      }
+      const [ti, td] = [pose[L.tobilloI], pose[L.tobilloD]];
+      if (vis(ti) && vis(td)) {
+        const a = px(ti, W, H), b2 = px(td, W, H);
+        out.pies = dist3(a, b2);
+        out.anclas.pies = { x: (a.x + b2.x) / 2, y: Math.max(a.y, b2.y) };
+      }
+      const q2 = [11, 12, 23, 24].map((i) => pose[i]);
+      if (q2.every((p) => vis(p))) {
+        const hs = { x: (q2[0].x + q2[1].x) / 2 * W, y: (q2[0].y + q2[1].y) / 2 * H }, cs = { x: (q2[2].x + q2[3].x) / 2 * W, y: (q2[2].y + q2[3].y) / 2 * H };
+        out.tronco = dist3(hs, cs);
+      }
+    }
+    const r = det?.raqueta, b = det?.pelota;
+    if (r && r.origen !== "seguida" && r.w > 0 && r.h > 0) {
+      out.raqueta = Math.hypot(r.w, r.h);
+      out.anclas.raqueta = { x: r.x + r.w / 2, y: r.y - r.h / 2 };
+    }
+    if (r && b && b.origen !== "seguida") {
+      const dx = Math.max(0, Math.abs(b.x - r.x) - r.w / 2), dy = Math.max(0, Math.abs(b.y - r.y) - r.h / 2);
+      out.pelotaRaqueta = Math.hypot(dx, dy);
+      out.anclas.pelotaRaqueta = { x: b.x, y: b.y };
+    }
+    return out;
+  }
+  function etiqueta2(ctx2, txt, x, y, k, fondo = "#fff", color = "#0f172a") {
+    ctx2.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`;
+    const w = ctx2.measureText(txt).width + 8 * k, h = 15 * k;
+    x = Math.min(Math.max(2, x), ctx2.canvas.width - w - 2);
+    y = Math.min(Math.max(h + 2, y), ctx2.canvas.height - 2);
+    ctx2.fillStyle = fondo;
+    ctx2.globalAlpha = 0.92;
+    ctx2.fillRect(x, y - h, w, h);
+    ctx2.globalAlpha = 1;
+    ctx2.fillStyle = color;
+    ctx2.fillText(txt, x + 4 * k, y - 4 * k);
+  }
+  function dibujarOverlayMovil(ctx2, fuente, det, mano, k, medir = {}) {
+    const W = det.W, H = det.H, pose = det.pose, cal = medir.cal ?? new Calibracion();
+    ctx2.drawImage(fuente, 0, 0, W, H);
+    const caja = cajaObjetivo(pose, W, H);
+    if (caja) {
+      ctx2.strokeStyle = COLORES.objetivo;
+      ctx2.lineWidth = 2 * k;
+      ctx2.strokeRect(caja.x, caja.y, caja.w, caja.h);
+      ctx2.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`;
+      ctx2.fillStyle = COLORES.objetivo;
+      ctx2.fillText("TARGET (ID:1)", caja.x, Math.max(12 * k, caja.y - 5 * k));
+    }
+    if (pose) {
+      ctx2.strokeStyle = COLORES.hueso;
+      ctx2.lineWidth = 2.5 * k;
+      ctx2.lineCap = "round";
+      for (const [a, b2] of CONEXIONES3) {
+        const p = pose[a], q2 = pose[b2];
+        if (!vis(p, 0.3) || !vis(q2, 0.3)) continue;
+        ctx2.beginPath();
+        ctx2.moveTo(p.x * W, p.y * H);
+        ctx2.lineTo(q2.x * W, q2.y * H);
+        ctx2.stroke();
+      }
+      ctx2.fillStyle = COLORES.articulacion;
+      for (let i = 0; i < 33; i++) {
+        const p = pose[i];
+        if (!vis(p, 0.3)) continue;
+        ctx2.beginPath();
+        ctx2.arc(p.x * W, p.y * H, (i <= 10 ? 2.2 : 3.6) * k, 0, 7);
+        ctx2.fill();
+      }
+    }
+    const r = det.raqueta;
+    if (r) {
+      const est = r.origen === "seguida";
+      ctx2.strokeStyle = COLORES.raqueta;
+      ctx2.lineWidth = 2 * k;
+      if (est) ctx2.setLineDash([6 * k, 4 * k]);
+      ctx2.strokeRect(r.x - r.w / 2, r.y - r.h / 2, r.w, r.h);
+      ctx2.setLineDash([]);
+      ctx2.font = `600 ${Math.round(11 * k)}px system-ui, sans-serif`;
+      ctx2.fillStyle = COLORES.raqueta;
+      ctx2.fillText(`RAQUETA${est ? " (est)" : ""} ${Math.round((r.score ?? 0) * 100)}%`, r.x - r.w / 2, Math.max(12 * k, r.y - r.h / 2 - 5 * k));
+      if (r.punta) {
+        ctx2.fillStyle = "#fff";
+        ctx2.strokeStyle = COLORES.articulacion;
+        ctx2.lineWidth = 1.5 * k;
+        ctx2.beginPath();
+        ctx2.arc(r.punta.x, r.punta.y, 3.5 * k, 0, 7);
+        ctx2.fill();
+        ctx2.stroke();
+      }
+    }
+    const b = det.pelota;
+    if (b) {
+      ctx2.strokeStyle = COLORES.pelota;
+      ctx2.lineWidth = 2 * k;
+      if (b.origen === "seguida") ctx2.setLineDash([4 * k, 4 * k]);
+      ctx2.beginPath();
+      ctx2.arc(b.x, b.y, Math.max(7 * k, b.w / 2 + 3 * k), 0, 7);
+      ctx2.stroke();
+      ctx2.setLineDash([]);
+      if (r) {
+        ctx2.globalAlpha = 0.7;
+        ctx2.beginPath();
+        ctx2.moveTo(b.x, b.y);
+        ctx2.lineTo(r.x, r.y);
+        ctx2.stroke();
+        ctx2.globalAlpha = 1;
+      }
+    }
+    let textos = {};
+    if (medir.mostrar !== false) {
+      const m = medidasCuadro(det, mano), sv = (c, v) => medir.suav ? medir.suav.agregar(c, v) : v;
+      const tronco = sv("tronco", m.tronco);
+      const t = (c, v) => cal.texto(sv(c, v), tronco);
+      const lado = mano === "zurdo" ? "I" : "D";
+      textos = { brazo: m.anclas.brazo && t("brazo", m.brazo), pies: m.anclas.pies && t("pies", m.pies), pelotaRaqueta: m.anclas.pelotaRaqueta && t("pr", m.pelotaRaqueta) };
+      if (cal.ok && cal.fuente === "cancha" && m.anclas.raqueta) textos.raqueta = t("raqueta", m.raqueta);
+      if (textos.brazo) etiqueta2(ctx2, `Brazo ${lado}: ${textos.brazo}`, m.anclas.brazo.x + 8 * k, m.anclas.brazo.y, k);
+      if (textos.pies) etiqueta2(ctx2, `Pies: ${textos.pies}`, m.anclas.pies.x - 30 * k, m.anclas.pies.y + 18 * k, k);
+      if (textos.pelotaRaqueta) etiqueta2(ctx2, `Pelota\u2013raqueta: ${textos.pelotaRaqueta}`, m.anclas.pelotaRaqueta.x + 10 * k, m.anclas.pelotaRaqueta.y - 8 * k, k);
+      if (textos.raqueta) etiqueta2(ctx2, `Raqueta: ${textos.raqueta}`, m.anclas.raqueta.x + 4 * k, m.anclas.raqueta.y + 16 * k, k);
+    }
+    const marcas = medir.marcas ?? [];
+    if (marcas.length) {
+      ctx2.strokeStyle = COLORES.calibracion;
+      ctx2.fillStyle = COLORES.calibracion;
+      ctx2.lineWidth = 2.5 * k;
+      if (marcas.length === 2) {
+        ctx2.beginPath();
+        ctx2.moveTo(marcas[0].x, marcas[0].y);
+        ctx2.lineTo(marcas[1].x, marcas[1].y);
+        ctx2.stroke();
+      }
+      for (const p of marcas) {
+        ctx2.beginPath();
+        ctx2.arc(p.x, p.y, 6 * k, 0, 7);
+        ctx2.stroke();
+        ctx2.beginPath();
+        ctx2.arc(p.x, p.y, 2 * k, 0, 7);
+        ctx2.fill();
+      }
+    }
+    return textos;
+  }
+  var CLAVE2 = "tenisVision.vistaMovil";
+  var CLAVE_REF = "tenisVision.escala";
+  var VistaMovil = class {
+    /** hooks: { pausar(), reanudar(), redibujar(), estaPausado(), alActivar(on) } */
+    constructor({ lienzo: lienzo2, video: video2, escenario, hooks = {} }) {
+      Object.assign(this, { lienzo: lienzo2, video: video2, escenario, hooks });
+      this.cal = new Calibracion();
+      this.muestras = new MuestrasRaqueta();
+      this.suav = new Suavizador(9);
+      const g = cargarJSON(CLAVE_REF, {}) || {};
+      this.ref = { tipo: g.tipo || "raqueta", raquetaCm: g.raquetaCm > 0 ? g.raquetaCm : LARGO_RAQUETA_CM, linea: g.linea || LINEAS_CANCHA[0].clave, otraCm: g.otraCm > 0 ? g.otraCm : null };
+      this.mostrarMedidas = g.mostrar !== false;
+      this.marcando = false;
+      this.marcas = [];
+      this.activa = false;
+      this.ultimosTextos = {};
+      this.construir();
+      video2.addEventListener("loadstart", () => this.reiniciarEscala("Nueva fuente: calibra otra vez para ver cent\xEDmetros."));
+    }
+    static preferida(q2) {
+      if (q2.get("movil") != null) return q2.get("movil") !== "0";
+      const g = cargarJSON(CLAVE2, null);
+      if (g != null) return !!g;
+      return matchMedia("(max-width: 640px) and (orientation: portrait)").matches;
+    }
+    construir() {
+      const d = document.createElement("div");
+      d.className = "vm-capa";
+      d.innerHTML = `
+      <div class="vm-sup"><span class="vm-titulo">\u{1F3BE} <b>Tenis Visi\xF3n</b> <small>v${VERSION}</small></span>
+        <button type="button" class="vm-chip" data-a="calibrar" title="Calibraci\xF3n de la escala">\u{1F4CF} <span class="vm-cal">sin calibrar</span></button>
+        <button type="button" class="vm-x" data-a="salir" title="Salir de la vista celular">\u2715</button></div>
+      <div class="vm-aviso" hidden></div>
+      <div class="vm-inf">
+        <div class="vm-estado"></div>
+        <div class="vm-botones">
+          <button type="button" data-a="camara">\u{1F4F7}<small>C\xE1mara</small></button>
+          <label class="boton" for="archivo">\u{1F3AC}<small>Video</small></label>
+          <button type="button" data-a="pausa">\u23EF<small>Pausa</small></button>
+          <button type="button" data-a="calibrar">\u{1F4CF}<small>Calibrar</small></button>
+          <button type="button" data-a="medidas">\u{1F4D0}<small>Medidas</small></button>
+          <button type="button" data-a="analisis">\u{1FA7B}<small>An\xE1lisis</small></button>
+          <button type="button" data-a="grabar">\u23FA<small>Grabar</small></button>
+          <button type="button" data-a="demo">\u25B6<small>Demo</small></button>
+          <button type="button" data-a="resultados">\u{1F4CB}<small>Resultados</small></button>
+        </div>
+      </div>
+      <div class="vm-hoja" hidden>
+        <h4>\u{1F4CF} Calibrar la escala</h4>
+        <p>Los cent\xEDmetros salen de una referencia de largo conocido en la imagen. Sin calibrar se muestran medidas relativas al tronco.</p>
+        <label class="vm-op"><input type="radio" name="vmRef" value="raqueta"> Raqueta: toca el extremo del mango y la punta de la cabeza
+          <span>Largo <input type="number" id="vmRaquetaCm" min="40" max="80" step="0.1"> cm</span></label>
+        <label class="vm-op"><input type="radio" name="vmRef" value="cancha"> L\xEDnea de la cancha: toca sus dos extremos
+          <select id="vmLinea">${LINEAS_CANCHA.map((l) => `<option value="${l.clave}">${l.nombre} (${String(l.cm / 100).replace(".", ",")} m)</option>`).join("")}<option value="otra">Otra medida\u2026</option></select>
+          <span id="vmOtraCaja" hidden>Medida <input type="number" id="vmOtraCm" min="10" step="1"> cm</span></label>
+        <label class="vm-op"><input type="radio" name="vmRef" value="raqueta-auto"> Autom\xE1tica con la raqueta detectada (\u2248, menos precisa) <span class="vm-n"></span></label>
+        <div class="vm-acciones"><button type="button" class="principal" data-a="marcar">Marcar en la imagen</button>
+          <button type="button" data-a="quitar">Quitar calibraci\xF3n</button><button type="button" data-a="cerrar">Cerrar</button></div>
+        <p class="vm-nota">La escala vale para lo que est\xE1 a la misma distancia de la c\xE1mara que la referencia. Si mueves la c\xE1mara o el zoom, calibra otra vez.</p>
+      </div>`;
+      this.escenario.appendChild(d);
+      this.capa = d;
+      const $2 = (s) => d.querySelector(s);
+      this.el = { cal: $2(".vm-cal"), aviso: $2(".vm-aviso"), estado: $2(".vm-estado"), hoja: $2(".vm-hoja"), n: $2(".vm-n"), raq: $2("#vmRaquetaCm"), linea: $2("#vmLinea"), otraCaja: $2("#vmOtraCaja"), otra: $2("#vmOtraCm"), medidas: $2('[data-a="medidas"]') };
+      this.el.raq.value = this.ref.raquetaCm;
+      this.el.linea.value = this.ref.linea;
+      if (this.ref.otraCm) this.el.otra.value = this.ref.otraCm;
+      d.querySelectorAll('input[name="vmRef"]').forEach((r) => {
+        r.checked = r.value === this.ref.tipo;
+        r.onchange = () => {
+          this.ref.tipo = r.value;
+          this.guardarRef();
+          this.pintarHoja();
+        };
+      });
+      this.el.raq.onchange = () => {
+        const v = parseFloat(this.el.raq.value);
+        if (v > 0) {
+          this.ref.raquetaCm = v;
+          this.guardarRef();
+        }
+      };
+      this.el.linea.onchange = () => {
+        this.ref.linea = this.el.linea.value;
+        this.guardarRef();
+        this.pintarHoja();
+      };
+      this.el.otra.onchange = () => {
+        const v = parseFloat(this.el.otra.value);
+        this.ref.otraCm = v > 0 ? v : null;
+        this.guardarRef();
+      };
+      d.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-a]");
+        if (b) this.accion(b.dataset.a);
+      });
+      this.lienzo.addEventListener("pointerdown", (e) => this.toque(e));
+      const est = document.querySelector("#estado");
+      if (est) {
+        const copiar = () => this.el.estado.textContent = est.textContent;
+        new MutationObserver(copiar).observe(est, { childList: true, characterData: true, subtree: true });
+        copiar();
+      }
+      this.pintarMedidas();
+      const bg = document.querySelector("#btnGrabar"), mg = d.querySelector('[data-a="grabar"]');
+      if (bg) new MutationObserver(() => {
+        const on = bg.classList.contains("grabando");
+        mg.classList.toggle("grabando", on);
+        mg.innerHTML = on ? "\u23F9<small>Detener</small>" : "\u23FA<small>Grabar</small>";
+      }).observe(bg, { attributes: true, childList: true, subtree: true, characterData: true });
+    }
+    /** Selector de la etiqueta de la vista análisis (lo llena main.js). */
+    selectorEtiqueta() {
+      const s = document.createElement("select");
+      s.className = "vm-etiqueta";
+      s.title = "Etiqueta del golpe en la vista an\xE1lisis";
+      this.capa.insertBefore(s, this.el.aviso);
+      return s;
+    }
+    guardarRef() {
+      guardarJSON(CLAVE_REF, { ...this.ref, mostrar: this.mostrarMedidas });
+    }
+    activar(on, guardar = true) {
+      this.activa = !!on;
+      document.body.classList.toggle("vista-movil", this.activa);
+      if (guardar) guardarJSON(CLAVE2, this.activa);
+      if (!this.activa) {
+        this.marcando = false;
+        this.marcas = [];
+        this.el.hoja.hidden = true;
+        this.el.aviso.hidden = true;
+      }
+      this.hooks.alActivar?.(this.activa);
+      this.hooks.redibujar?.();
+    }
+    /** px del lienzo por px de pantalla: los trazos y las letras se ven del mismo tamaño en cualquier video. */
+    escala() {
+      const w = this.lienzo.getBoundingClientRect().width;
+      return w > 0 ? Math.max(0.6, this.lienzo.width / w) : Math.max(0.6, this.lienzo.width / 400);
+    }
+    /** Dibuja un cuadro. `fresco` = cuadro nuevo del bucle (no un repintado en pausa). */
+    dibujar(ctx2, fuente, det, mano, fresco = true) {
+      this.ultimoDet = det;
+      if (fresco && det.raqueta) this.muestras.agregar(det.raqueta);
+      const textos = dibujarOverlayMovil(ctx2, fuente, det, mano, this.escala(), { cal: this.cal, suav: fresco ? this.suav : null, mostrar: this.mostrarMedidas, marcas: this.marcas });
+      this.ultimosTextos = textos;
+      if (this.ref.tipo === "raqueta-auto" && !this.el.hoja.hidden) this.pintarHoja();
+      return textos;
+    }
+    accion(a) {
+      const h = this.hooks;
+      if (a === "salir") return this.activar(false);
+      if (a === "camara") return h.camara ? h.camara() : document.querySelector("#btnCamara")?.click();
+      if (a === "demo") return h.demo ? h.demo() : document.querySelector("#btnDemo")?.click();
+      if (a === "pausa") return document.querySelector("#btnPausa")?.click();
+      if (a === "analisis") {
+        h.alternarAnalisis?.();
+        return;
+      }
+      if (a === "grabar") {
+        const gd = document.querySelector("#grabarDibujo"), bg = document.querySelector("#btnGrabar");
+        if (gd && !gd.checked) gd.checked = true;
+        if (bg?.disabled) {
+          this.avisar("Primero abre la c\xE1mara o un video.");
+          return;
+        }
+        bg?.click();
+        return;
+      }
+      if (a === "resultados") {
+        this.activar(false);
+        document.querySelector("#ultimo")?.scrollIntoView({ behavior: "smooth" });
+        return;
+      }
+      if (a === "medidas") {
+        this.mostrarMedidas = !this.mostrarMedidas;
+        this.guardarRef();
+        this.pintarMedidas();
+        this.suav.limpiar();
+        h.redibujar?.();
+        return;
+      }
+      if (a === "calibrar") {
+        this.el.hoja.hidden = !this.el.hoja.hidden;
+        this.pintarHoja();
+        return;
+      }
+      if (a === "cerrar") {
+        this.el.hoja.hidden = true;
+        return;
+      }
+      if (a === "quitar") {
+        this.reiniciarEscala("Calibraci\xF3n quitada: las medidas vuelven a ser relativas al tronco.");
+        return;
+      }
+      if (a === "marcar") {
+        if (this.ref.tipo === "raqueta-auto") return this.calibrarAuto();
+        if (!this.video.videoWidth) {
+          this.avisar("Primero abre la c\xE1mara o un video.");
+          return;
+        }
+        if (this.ref.tipo === "cancha" && this.cmReferencia() == null) {
+          this.avisar("Escribe la medida de la l\xEDnea en cm.");
+          return;
+        }
+        h.pausar?.();
+        this.marcando = true;
+        this.marcas = [];
+        this.el.hoja.hidden = true;
+        this.avisar(this.ref.tipo === "raqueta" ? "Toca el extremo del MANGO de la raqueta (1/2)." : "Toca un extremo de la l\xEDnea (1/2).", true);
+        h.redibujar?.();
+      }
+    }
+    cmReferencia() {
+      if (this.ref.tipo === "raqueta") return this.ref.raquetaCm;
+      if (this.ref.tipo === "cancha") return this.ref.linea === "otra" ? this.ref.otraCm : LINEAS_CANCHA.find((l) => l.clave === this.ref.linea)?.cm ?? null;
+      return this.ref.raquetaCm;
+    }
+    aLienzo(e) {
+      const r = this.lienzo.getBoundingClientRect();
+      return { x: (e.clientX - r.left) / r.width * this.lienzo.width, y: (e.clientY - r.top) / r.height * this.lienzo.height };
+    }
+    toque(e) {
+      if (!this.marcando) return;
+      e.preventDefault();
+      this.marcas.push(this.aLienzo(e));
+      if (this.marcas.length === 1) {
+        this.avisar(this.ref.tipo === "raqueta" ? "Ahora toca la PUNTA de la cabeza de la raqueta (2/2)." : "Ahora toca el otro extremo de la l\xEDnea (2/2).", true);
+        this.hooks.redibujar?.();
+        return;
+      }
+      const cm = this.cmReferencia(), nombre = this.ref.tipo === "raqueta" ? "raqueta" : LINEAS_CANCHA.find((l) => l.clave === this.ref.linea)?.nombre ?? "medida propia";
+      try {
+        this.cal.desdeDosPuntos(this.marcas[0], this.marcas[1], cm, this.ref.tipo, nombre);
+        this.suav.limpiar();
+        this.avisar(`Listo: ${this.cal.resumen()}. Pulsa \u23EF para seguir.`);
+      } catch (er) {
+        this.avisar(er.message);
+      }
+      this.marcando = false;
+      this.hooks.redibujar?.();
+      setTimeout(() => {
+        if (!this.marcando) {
+          this.marcas = [];
+          this.hooks.redibujar?.();
+        }
+      }, 2500);
+      this.pintarCal();
+    }
+    calibrarAuto() {
+      try {
+        this.cal.desdeRaquetaAuto(this.muestras.estimacion(), this.ref.raquetaCm);
+        this.suav.limpiar();
+        this.el.hoja.hidden = true;
+        this.avisar(`Escala autom\xE1tica (\u2248): ${this.cal.resumen()}.`);
+      } catch (er) {
+        this.avisar(er.message + " Deja correr el video con la raqueta a la vista o marca la raqueta a mano.");
+      }
+      this.pintarCal();
+      this.hooks.redibujar?.();
+    }
+    reiniciarEscala(msg) {
+      const tenia = this.cal.ok;
+      this.cal.limpiar();
+      this.muestras.limpiar();
+      this.suav.limpiar();
+      this.marcas = [];
+      this.marcando = false;
+      this.pintarCal();
+      if (tenia && msg) this.avisar(msg);
+    }
+    avisar(txt, fijo = false) {
+      const a = this.el.aviso;
+      a.textContent = txt;
+      a.hidden = false;
+      clearTimeout(this.tAviso);
+      if (!fijo) this.tAviso = setTimeout(() => a.hidden = true, 4500);
+    }
+    pintarCal() {
+      this.el.cal.textContent = this.cal.ok ? this.cal.resumen() : "sin calibrar \xB7 toca para ver cm";
+      this.capa.classList.toggle("vm-calibrada", this.cal.ok);
+    }
+    pintarMedidas() {
+      this.el.medidas.classList.toggle("activo", this.mostrarMedidas);
+    }
+    pintarHoja() {
+      this.el.otraCaja.hidden = this.el.linea.value !== "otra";
+      const e = this.muestras.estimacion();
+      this.el.n.textContent = `(${e.n}/${MIN_MUESTRAS_AUTO} detecciones)`;
+      const b = this.capa.querySelector('[data-a="marcar"]');
+      b.textContent = this.ref.tipo === "raqueta-auto" ? "Usar escala autom\xE1tica" : "Marcar en la imagen";
+      this.pintarCal();
+    }
+    estado() {
+      return { activa: this.activa, calibrada: this.cal.ok, cal: this.cal.aJSON(), resumen: this.cal.resumen(), muestrasRaqueta: this.muestras.estimacion().n, textos: this.ultimosTextos, marcando: this.marcando };
+    }
+  };
+
+  // src/analisis.js
+  var COLOR_ESQUELETO = "#ff3355";
+  var COLOR_ESTELA = "#33ff66";
+  var NOMBRES = { derecha: "DERECHA", reves: "REV\xC9S", reves1: "REV\xC9S", reves2: "REV\xC9S", saque: "SAQUE", volea_derecha: "VOLEA DE DERECHA", volea_reves: "VOLEA DE REV\xC9S", remate: "REMATE" };
+  var OPCIONES_ETIQUETA = [["auto", "Etiqueta: golpe elegido / detectado"], ["derecha", "Etiqueta: DERECHA"], ["reves", "Etiqueta: REV\xC9S"], ["saque", "Etiqueta: SAQUE"], ["volea_derecha", "Etiqueta: VOLEA DE DERECHA"], ["volea_reves", "Etiqueta: VOLEA DE REV\xC9S"], ["remate", "Etiqueta: REMATE"], ["ninguna", "Etiqueta: solo \xABAN\xC1LISIS\xBB"]];
+  var HUESOS = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
+  var ARTICULACIONES = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+  var vis2 = (p) => p && (p.visibility ?? 1) >= 0.4;
+  function textoEtiqueta(manual, golpeElegido, ultimoTipo) {
+    if (manual === "ninguna") return "AN\xC1LISIS";
+    if (manual && manual !== "auto") return `AN\xC1LISIS \u2014 ${NOMBRES[manual] ?? manual.toUpperCase()}`;
+    if (golpeElegido && golpeElegido !== "auto" && NOMBRES[golpeElegido]) return `AN\xC1LISIS \u2014 ${NOMBRES[golpeElegido]}`;
+    if (ultimoTipo && NOMBRES[ultimoTipo]) return `AN\xC1LISIS \u2014 ${NOMBRES[ultimoTipo]} (auto)`;
+    return "AN\xC1LISIS";
+  }
+  var filtroOk = null;
+  function soportaFiltro() {
+    if (filtroOk != null) return filtroOk;
+    try {
+      const c = document.createElement("canvas");
+      c.width = c.height = 1;
+      const x = c.getContext("2d");
+      x.filter = "grayscale(1)";
+      x.fillStyle = "#f00";
+      x.fillRect(0, 0, 1, 1);
+      const d = x.getImageData(0, 0, 1, 1).data;
+      filtroOk = Math.abs(d[0] - d[1]) < 8;
+    } catch {
+      filtroOk = false;
+    }
+    return filtroOk;
+  }
+  function dibujarGris(ctx2, fuente, W, H) {
+    if (soportaFiltro()) {
+      ctx2.save();
+      ctx2.filter = "grayscale(1) contrast(1.05)";
+      ctx2.drawImage(fuente, 0, 0, W, H);
+      ctx2.restore();
+      return;
+    }
+    ctx2.drawImage(fuente, 0, 0, W, H);
+    const img = ctx2.getImageData(0, 0, W, H), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      d[i] = d[i + 1] = d[i + 2] = y;
+    }
+    ctx2.putImageData(img, 0, 0);
+  }
+  function dibujarEsquinas(ctx2, W, H, k) {
+    const m = 14 * k, l = Math.min(W, H) * 0.06;
+    ctx2.save();
+    ctx2.strokeStyle = "#fff";
+    ctx2.lineWidth = 2 * k;
+    ctx2.lineCap = "square";
+    for (const [x, y, sx, sy] of [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]) {
+      ctx2.beginPath();
+      ctx2.moveTo(x, y + sy * l);
+      ctx2.lineTo(x, y);
+      ctx2.lineTo(x + sx * l, y);
+      ctx2.stroke();
+    }
+    ctx2.restore();
+  }
+  function dibujarEsqueletoAnalisis(ctx2, pose, W, H, k) {
+    if (!pose) return;
+    ctx2.save();
+    ctx2.strokeStyle = COLOR_ESQUELETO;
+    ctx2.fillStyle = COLOR_ESQUELETO;
+    ctx2.lineWidth = 1.8 * k;
+    ctx2.lineCap = "round";
+    const P = (i) => ({ x: pose[i].x * W, y: pose[i].y * H });
+    for (const [a, b] of HUESOS) {
+      if (!vis2(pose[a]) || !vis2(pose[b])) continue;
+      const p = P(a), q2 = P(b);
+      ctx2.beginPath();
+      ctx2.moveTo(p.x, p.y);
+      ctx2.lineTo(q2.x, q2.y);
+      ctx2.stroke();
+    }
+    if (vis2(pose[L.nariz]) && vis2(pose[11]) && vis2(pose[12])) {
+      const n = P(0), c = { x: (P(11).x + P(12).x) / 2, y: (P(11).y + P(12).y) / 2 };
+      ctx2.beginPath();
+      ctx2.moveTo(n.x, n.y);
+      ctx2.lineTo(c.x, c.y);
+      ctx2.stroke();
+    }
+    for (const i of ARTICULACIONES) {
+      if (!vis2(pose[i])) continue;
+      const p = P(i);
+      ctx2.beginPath();
+      ctx2.arc(p.x, p.y, 3.2 * k, 0, 7);
+      ctx2.fill();
+    }
+    ctx2.restore();
+  }
+  function dibujarEstela(ctx2, trazo2, k, vida = 1.2) {
+    const tAhora = trazo2.tUltimo;
+    if (tAhora == null) return;
+    ctx2.save();
+    ctx2.lineCap = "round";
+    ctx2.lineJoin = "round";
+    ctx2.strokeStyle = COLOR_ESTELA;
+    ctx2.shadowColor = COLOR_ESTELA;
+    ctx2.shadowBlur = 6 * k;
+    for (const tramo of trazo2.tramos().map((x) => suavizar(x, 3))) {
+      for (let i = 1; i < tramo.length; i++) {
+        const a = tramo[i - 1], b = tramo[i], edad = tAhora - b.t;
+        const alfa = Math.max(0, 1 - edad / vida) * (b.origen === "punta" ? 1 : 0.5);
+        if (alfa <= 0.02) continue;
+        ctx2.globalAlpha = alfa;
+        ctx2.lineWidth = (1.5 + 2.5 * alfa) * k;
+        ctx2.beginPath();
+        ctx2.moveTo(a.x, a.y);
+        ctx2.lineTo(b.x, b.y);
+        ctx2.stroke();
+      }
+    }
+    ctx2.restore();
+  }
+  function dibujarEtiquetaAnalisis(ctx2, txt, W, H, k) {
+    ctx2.save();
+    ctx2.font = `500 ${Math.round(11 * k)}px ui-monospace, "SF Mono", Menlo, Consolas, "Courier New", monospace`;
+    ctx2.fillStyle = "#fff";
+    ctx2.shadowColor = "#000";
+    ctx2.shadowBlur = 4 * k;
+    ctx2.textBaseline = "middle";
+    ctx2.fillText(txt, 16 * k, H * 0.49);
+    ctx2.restore();
+  }
+  var VistaAnalisis = class {
+    constructor({ vida = 1.2 } = {}) {
+      this.activa = false;
+      this.vida = vida;
+      this.trazo = new Trazo({ maxEdad: vida + 0.3, maxHueco: 0.3 });
+      this.etiqueta = "auto";
+      this.texto = "AN\xC1LISIS";
+    }
+    limpiar() {
+      this.trazo.limpiar();
+    }
+    /** fresco = cuadro nuevo (agrega al trazo); t en s del video. */
+    dibujar(ctx2, fuente, det, mano, k, t, fresco, golpeElegido, ultimoTipo) {
+      const W = det.W, H = det.H;
+      if (fresco) this.trazo.agregar(puntoTrazo(det, mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
+      dibujarGris(ctx2, fuente, W, H);
+      dibujarEstela(ctx2, this.trazo, k, this.vida);
+      dibujarEsqueletoAnalisis(ctx2, det.pose, W, H, k);
+      dibujarEsquinas(ctx2, W, H, k);
+      this.texto = textoEtiqueta(this.etiqueta, golpeElegido, ultimoTipo);
+      dibujarEtiquetaAnalisis(ctx2, this.texto, W, H, k);
+    }
+  };
+
   // src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
@@ -2581,7 +3332,7 @@
   }
   var refsGolpe = cargarRefs();
   var refs = refsGolpe.derecha;
-  var vis = { esqueleto: true, angulos: true, pelota: true, raqueta: true, rostro: true };
+  var vis3 = { esqueleto: true, angulos: true, pelota: true, raqueta: true, rostro: true };
   var video = $("#video");
   var lienzo = $("#lienzo");
   var ctx = lienzo.getContext("2d");
@@ -2592,6 +3343,7 @@
   var appModo = "golpes";
   var analisisPared = false;
   var marcandoPared = false;
+  var analisisAntesDePared = null;
   var calPared = { esquinas: [], nombre: "" };
   var sesionPared = null;
   var dibujante = new Dibujante();
@@ -2951,7 +3703,9 @@
     ultimoTs = tMs;
     const det = detectores.procesar(video, tMs);
     if (analisisPared) {
+      pintarBase(det, null, "listo", true, t);
       acumularPared(t, det, W, H);
+      ultimoCuadro = { det, f: null, fase: "listo" };
       return;
     }
     const lento = op.lentitud > 0 ? op.lentitud : 1;
@@ -2962,13 +3716,13 @@
       ((_a = window.__tenis).serie ?? (_a.serie = [])).push(JSON.parse(JSON.stringify(copia, (k, v) => typeof v === "number" ? +v.toFixed(3) : v)));
     }
     const fase = detector.faseEnVivo(f);
-    dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+    pintarBase(det, f, fase, true, t);
     if (vistaTrazado) {
       trazo.agregar(puntoTrazo(det, op.mano), t, troncoPx(det.pose, W, H), centroCadera(det.pose, W, H));
       pintarTrazado(det);
     }
     ultimoCuadro = { det, f, fase };
-    hud(fase, f, W);
+    if (!movil.activa && !analisis.activa) hud(fase, f, W);
     guardarMiniatura(t);
     stats.cuadros++;
     if (det.pose) stats.conPose++;
@@ -3016,6 +3770,13 @@
     stats.trazo = { puntos: trazo.puntos.length, tramos: trazo.tramos().length, ...trazo.puntos.reduce((o, p) => (o[p.origen] = (o[p.origen] ?? 0) + 1, o), {}) };
   }
   function redibujarEnPausa() {
+    if (appModo === "pared") {
+      if (analisisPared && ultimoCuadro?.det) {
+        pintarBase(ultimoCuadro.det, null, "listo", false, video.currentTime || 0);
+        dibujarMarcasPared(ultimoCuadro.det.W, ultimoCuadro.det.H);
+      } else if (video.videoWidth) mostrarCuadroPared(video.currentTime || 0);
+      return;
+    }
     if (!ultimoCuadro || corriendo && !video.paused) return;
     const { det, f, fase } = ultimoCuadro;
     const ancho = vistaTrazado ? 2 * det.W : det.W;
@@ -3023,9 +3784,9 @@
       lienzo.width = ancho;
       lienzo.height = det.H;
     }
-    dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
+    pintarBase(det, f, fase, false);
     if (vistaTrazado) pintarTrazado(det);
-    hud(fase, f, det.W);
+    if (!movil.activa && !analisis.activa) hud(fase, f, det.W);
   }
   function resumenGolpes() {
     const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -3082,12 +3843,18 @@
     if (pestanas) pestanas.hidden = m === "pared";
     tituloModo();
     if (m === "pared") {
+      if (analisisAntesDePared == null && typeof analisis !== "undefined" && analisis.activa) analisisAntesDePared = true;
+      if (typeof analisis !== "undefined" && analisis.activa) ponerAnalisis(false, false);
       document.querySelectorAll(".panel").forEach((p) => p.hidden = true);
       if (detectores) detectores.modoPared = false;
       renderTableroPared(false);
       estado("Pr\xE1ctica contra la pared: sube un video grabado, escribe la distancia a la pared y marca las 4 esquinas. La c\xE1mara en vivo no est\xE1 en este modo.");
     } else {
       if (detectores) detectores.modoPared = false;
+      if (analisisAntesDePared) {
+        analisisAntesDePared = null;
+        ponerAnalisis(true, false);
+      }
       sesionPared = null;
       vistaTrazado = $("#vistaTrazado").checked;
       document.querySelector(".pestanas button.activa")?.click();
@@ -3199,17 +3966,18 @@
       alto: video.videoHeight || 0,
       distanciaM: sesionPared.distancia,
       mano: op.mano,
-      homografia: sesionPared.H
+      homografia: sesionPared.H,
+      cmPorPx: movil.cal.ok ? movil.cal.cmPorPx : null
     });
   }
   function renderTableroPared(terminado) {
     const golpes = sesionPared?.golpes ?? [];
-    const dist2 = sesionPared?.distancia ?? parseFloat($("#distanciaPared")?.value);
+    const dist4 = sesionPared?.distancia ?? parseFloat($("#distanciaPared")?.value);
     $("#ultimo").innerHTML = htmlTablero(resumenPared(golpes), {
       cuadro: sesionPared?.cuadro ?? 0,
       total: sesionPared?.total ?? 0,
       terminado,
-      distancia: dist2
+      distancia: dist4
     });
     const pintar = () => {
       dibujarBarrasVelocidad($("#graficaPared"), golpes);
@@ -3243,7 +4011,6 @@
       });
     }
     if (sesionPared.cuadro % 5 === 0) recalcularPared();
-    dibujante.dibujar(ctx, video, det, null, "listo", vis, op.mano);
     dibujarMarcasPared(W, H);
     stats.cuadros++;
     if (det.pose) stats.conPose++;
@@ -3575,7 +4342,7 @@
       await asegurarDetectores();
     }
   };
-  document.querySelectorAll("[data-vis]").forEach((c) => c.onchange = () => vis[c.dataset.vis] = c.checked);
+  document.querySelectorAll("[data-vis]").forEach((c) => c.onchange = () => vis3[c.dataset.vis] = c.checked);
   $("#btnNueva").onclick = () => reiniciarSesion(modo ?? "\u2014");
   var todasLasRefs = () => {
     const vistas = /* @__PURE__ */ new Set();
@@ -3656,6 +4423,7 @@
   $("#distanciaPared").oninput = actualizarBotonAnalizar;
   lienzo.addEventListener("click", (ev) => {
     if (appModo !== "pared" || !marcandoPared || analisisPared || corriendo || !video.videoWidth) return;
+    if (movil.marcando) return;
     if (calPared.esquinas.length >= 4) calPared.esquinas = [];
     calPared.esquinas.push(coordLienzo(ev));
     mostrarCuadroPared(video.currentTime || 0);
@@ -3687,6 +4455,75 @@
   $("#duracionTrazo").onchange = ponerDuracion;
   ponerDuracion();
   window.__tenis.trazo = trazo;
+  var sinTrazado = () => {
+    if (vistaTrazado) {
+      $("#vistaTrazado").checked = false;
+      $("#vistaTrazado").dispatchEvent(new Event("change"));
+    }
+  };
+  var analisis = new VistaAnalisis();
+  var movil = new VistaMovil({ lienzo, video, escenario: $(".escenario"), hooks: {
+    pausar: () => {
+      if (!video.paused) video.pause();
+    },
+    redibujar: () => redibujarEnPausa(),
+    alActivar: (on) => {
+      $("#vistaMovil").checked = on;
+      if (on) sinTrazado();
+    },
+    alternarAnalisis: () => {
+      if (appModo === "pared") return;
+      ponerAnalisis(!analisis.activa);
+    },
+    camara: () => {
+      if (appModo === "pared") {
+        estado("En la pr\xE1ctica contra la pared la c\xE1mara en vivo no est\xE1. Sube un video ya grabado.");
+        return;
+      }
+      $("#btnCamara").click();
+    },
+    demo: () => (appModo === "pared" ? $("#btnEjemploPared") : $("#btnDemo")).click()
+  } });
+  function pintarBase(det, f, fase, fresco, t) {
+    const verAnalisis = analisis.activa && appModo !== "pared" && !movil.marcando && !movil.marcas.length;
+    if (verAnalisis) analisis.dibujar(ctx, video, det, op.mano, movil.escala(), t, fresco, op.golpe, ultimoGolpe?.tipo);
+    else if (movil.activa) movil.dibujar(ctx, video, det, op.mano, fresco);
+    else dibujante.dibujar(ctx, video, det, f, fase, vis3, op.mano);
+  }
+  var selEtiqueta = [$("#etiquetaAnalisis"), movil.selectorEtiqueta(OPCIONES_ETIQUETA)];
+  function ponerAnalisis(on, guardar = true) {
+    analisis.activa = !!on;
+    analisis.limpiar();
+    $("#vistaAnalisis").checked = analisis.activa;
+    document.body.classList.toggle("vista-analisis", analisis.activa);
+    if (guardar) guardarJSON("tenisVision.analisis", analisis.activa);
+    if (analisis.activa) sinTrazado();
+    redibujarEnPausa();
+  }
+  analisis.etiqueta = q.get("etiqueta") || cargarJSON("tenisVision.analisisEtiqueta", "auto") || "auto";
+  for (const sel of selEtiqueta) {
+    sel.innerHTML = OPCIONES_ETIQUETA.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+    sel.value = analisis.etiqueta;
+    sel.onchange = () => {
+      analisis.etiqueta = sel.value;
+      selEtiqueta.forEach((x) => x.value = sel.value);
+      guardarJSON("tenisVision.analisisEtiqueta", sel.value);
+      redibujarEnPausa();
+    };
+  }
+  video.addEventListener("loadstart", () => analisis.limpiar());
+  $("#vistaAnalisis").onchange = (e) => {
+    if (appModo === "pared") {
+      e.target.checked = false;
+      return;
+    }
+    ponerAnalisis(e.target.checked);
+  };
+  $("#vistaMovil").onchange = (e) => movil.activar(e.target.checked);
+  movil.activar(VistaMovil.preferida(q), false);
+  ponerAnalisis(q.get("analisis") != null ? q.get("analisis") !== "0" : !!cargarJSON("tenisVision.analisis", false), false);
+  window.__tenis.movil = movil;
+  window.__tenis.analisis = analisis;
   renderUltimo(null);
   renderHistorial();
   renderAjustes();

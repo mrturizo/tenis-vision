@@ -246,14 +246,17 @@ export function clasificarLado({ xPelota, hombroI, hombroD, nariz = null, mano =
  * se recorta a la distancia medida para que una caja diminuta no dispare la cifra.
  */
 export function velocidadSalida({
-  distanciaM, t0, t1, x0 = 0, y0 = 0, x1 = 0, y1 = 0, tam0 = 0, tam1 = 0, diametro = DIAMETRO_PELOTA_M,
+  distanciaM, t0, t1, x0 = 0, y0 = 0, x1 = 0, y1 = 0, tam0 = 0, tam1 = 0, diametro = DIAMETRO_PELOTA_M, cmPorPx = null,
 } = {}) {
   const dt = t1 - t0;
   if (!(distanciaM > 0) || !(dt > 0) || !Number.isFinite(dt))
     return { kmh: NaN, ms: NaN, caminoM: NaN, dt: dt || 0, dImagenM: 0 };
   let dImagenM = 0;
+  const pix = Math.hypot((x1 ?? 0) - (x0 ?? 0), (y1 ?? 0) - (y0 ?? 0));
   const tam = tam0 > 1 && tam1 > 1 ? (tam0 + tam1) / 2 : 0;
-  if (tam > 0) dImagenM = Math.hypot((x1 ?? 0) - (x0 ?? 0), (y1 ?? 0) - (y0 ?? 0)) * (diametro / tam);
+  // cmPorPx viene de src/escala.js (raqueta o línea de la cancha). Si no hay escala, el tamaño de la pelota.
+  if (cmPorPx > 0) dImagenM = pix * (cmPorPx / 100);
+  else if (tam > 0) dImagenM = pix * (diametro / tam);
   if (dImagenM > distanciaM) dImagenM = distanciaM;
   const caminoM = Math.hypot(distanciaM, dImagenM);
   const ms = caminoM / dt;
@@ -291,7 +294,7 @@ function localesMax(score, ok) {
  */
 export function extraerGolpes(muestras, {
   alto = 0, distanciaM = 0, mano = "diestro", homografia = null,
-  minVuelo = 0.08, maxVuelo = 1.5, caidaTamano = 0.85,
+  minVuelo = 0.08, maxVuelo = 1.5, caidaTamano = 0.85, cmPorPx = null,
 } = {}) {
   const crudas = (muestras || [])
     .filter((m) => m && Number.isFinite(m.t) && Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.tam) && m.tam > 0)
@@ -332,7 +335,7 @@ export function extraerGolpes(muestras, {
         xPelota: a.x, hombroI: a.hombroI, hombroD: a.hombroD, nariz: a.nariz, mano, tronco: a.tronco,
       });
       const vel = velocidadSalida({
-        distanciaM, t0: a.t, t1: b.t, x0: a.x, y0: a.y, x1: b.x, y1: b.y, tam0: a.tam, tam1: b.tam,
+        distanciaM, t0: a.t, t1: b.t, x0: a.x, y0: a.y, x1: b.x, y1: b.y, tam0: a.tam, tam1: b.tam, cmPorPx,
       });
       // Un salto de la pelota a otro punto del cuadro, en poco tiempo, pasa de 180 km/h
       // con esta fórmula. En la pared eso es un fallo del seguimiento, no un golpe.

@@ -47,7 +47,7 @@ const trazo = new Trazo();
 let vistaTrazado = q.get("trazado") != null ? q.get("trazado") !== "0" : !!cargarJSON("tenisVision.trazado", false);
 let ultimoCuadro = null; // para redibujar el panel con el video en pausa
 let appModo = "golpes"; // "golpes" | "pared"
-let analisisPared = false, marcandoPared = false;
+let analisisPared = false, marcandoPared = false, analisisAntesDePared = null;
 const calPared = { esquinas: [], nombre: "" };
 let sesionPared = null;
 const dibujante = new Dibujante();
@@ -307,7 +307,12 @@ function procesarCuadro(t) {
   if (tMs <= ultimoTs) { offsetTs += ultimoTs + 1 - tMs; tMs = ultimoTs + 1; }
   ultimoTs = tMs;
   const det = detectores.procesar(video, tMs);
-  if (analisisPared) { acumularPared(t, det, W, H); return; }
+  if (analisisPared) {
+    pintarBase(det, null, "listo", true, t);
+    acumularPared(t, det, W, H);
+    ultimoCuadro = { det, f: null, fase: "listo" };
+    return;
+  }
   const lento = op.lentitud > 0 ? op.lentitud : 1;
   const f = rasgosCuadro(t / lento, det, op.mano, previo); // tiempo real (si el video es cámara lenta)
   previo = f;
@@ -345,6 +350,13 @@ function pintarTrazado(det) {
   stats.trazo = { puntos: trazo.puntos.length, tramos: trazo.tramos().length, ...trazo.puntos.reduce((o, p) => ((o[p.origen] = (o[p.origen] ?? 0) + 1), o), {}) };
 }
 function redibujarEnPausa() { // con el video quieto no llegan cuadros: repintar el último
+  if (appModo === "pared") {
+    if (analisisPared && ultimoCuadro?.det) {
+      pintarBase(ultimoCuadro.det, null, "listo", false, video.currentTime || 0);
+      dibujarMarcasPared(ultimoCuadro.det.W, ultimoCuadro.det.H);
+    } else if (video.videoWidth) mostrarCuadroPared(video.currentTime || 0);
+    return;
+  }
   if (!ultimoCuadro || (corriendo && !video.paused)) return;
   const { det, f, fase } = ultimoCuadro;
   const ancho = vistaTrazado ? 2 * det.W : det.W;
@@ -398,12 +410,15 @@ function ponerModo(m) {
   if (pestanas) pestanas.hidden = m === "pared";
   tituloModo();
   if (m === "pared") {
+    if (analisisAntesDePared == null && typeof analisis !== "undefined" && analisis.activa) analisisAntesDePared = true;
+    if (typeof analisis !== "undefined" && analisis.activa) ponerAnalisis(false, false);
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = true));
     if (detectores) detectores.modoPared = false;
     renderTableroPared(false);
     estado("Práctica contra la pared: sube un video grabado, escribe la distancia a la pared y marca las 4 esquinas. La cámara en vivo no está en este modo.");
   } else {
     if (detectores) detectores.modoPared = false;
+    if (analisisAntesDePared) { analisisAntesDePared = null; ponerAnalisis(true, false); }
     sesionPared = null;
     vistaTrazado = $("#vistaTrazado").checked;
     document.querySelector(".pestanas button.activa")?.click();
@@ -479,6 +494,7 @@ function recalcularPared() {
     distanciaM: sesionPared.distancia,
     mano: op.mano,
     homografia: sesionPared.H,
+    cmPorPx: movil.cal.ok ? movil.cal.cmPorPx : null,
   });
 }
 function renderTableroPared(terminado) {
@@ -509,7 +525,6 @@ function acumularPared(t, det, W, H) {
     });
   }
   if (sesionPared.cuadro % 5 === 0) recalcularPared();
-  dibujante.dibujar(ctx, video, det, null, "listo", vis, op.mano);
   dibujarMarcasPared(W, H);
   stats.cuadros++;
   if (det.pose) stats.conPose++;
@@ -796,6 +811,7 @@ $("#btnGuiaPared").onclick = () => document.querySelector('.pestanas button[data
 $("#distanciaPared").oninput = actualizarBotonAnalizar;
 lienzo.addEventListener("click", (ev) => {
   if (appModo !== "pared" || !marcandoPared || analisisPared || corriendo || !video.videoWidth) return;
+  if (movil.marcando) return;
   if (calPared.esquinas.length >= 4) calPared.esquinas = [];
   calPared.esquinas.push(coordLienzo(ev));
   mostrarCuadroPared(video.currentTime || 0);
@@ -823,10 +839,16 @@ const movil = new VistaMovil({ lienzo, video, escenario: $(".escenario"), hooks:
   pausar: () => { if (!video.paused) video.pause(); },
   redibujar: () => redibujarEnPausa(),
   alActivar: (on) => { $("#vistaMovil").checked = on; if (on) sinTrazado(); },
-  alternarAnalisis: () => ponerAnalisis(!analisis.activa),
+  alternarAnalisis: () => { if (appModo === "pared") return; ponerAnalisis(!analisis.activa); },
+  camara: () => {
+    if (appModo === "pared") { estado("En la práctica contra la pared la cámara en vivo no está. Sube un video ya grabado."); return; }
+    $("#btnCamara").click();
+  },
+  demo: () => (appModo === "pared" ? $("#btnEjemploPared") : $("#btnDemo")).click(),
 } });
 function pintarBase(det, f, fase, fresco, t) {
-  if (analisis.activa && !movil.marcando && !movil.marcas.length) analisis.dibujar(ctx, video, det, op.mano, movil.escala(), t, fresco, op.golpe, ultimoGolpe?.tipo);
+  const verAnalisis = analisis.activa && appModo !== "pared" && !movil.marcando && !movil.marcas.length;
+  if (verAnalisis) analisis.dibujar(ctx, video, det, op.mano, movil.escala(), t, fresco, op.golpe, ultimoGolpe?.tipo);
   else if (movil.activa) movil.dibujar(ctx, video, det, op.mano, fresco);
   else dibujante.dibujar(ctx, video, det, f, fase, vis, op.mano);
 }
@@ -844,7 +866,7 @@ for (const sel of selEtiqueta) {
   sel.onchange = () => { analisis.etiqueta = sel.value; selEtiqueta.forEach((x) => (x.value = sel.value)); guardarJSON("tenisVision.analisisEtiqueta", sel.value); redibujarEnPausa(); };
 }
 video.addEventListener("loadstart", () => analisis.limpiar());
-$("#vistaAnalisis").onchange = (e) => ponerAnalisis(e.target.checked);
+$("#vistaAnalisis").onchange = (e) => { if (appModo === "pared") { e.target.checked = false; return; } ponerAnalisis(e.target.checked); };
 $("#vistaMovil").onchange = (e) => movil.activar(e.target.checked);
 movil.activar(VistaMovil.preferida(q), false);
 ponerAnalisis(q.get("analisis") != null ? q.get("analisis") !== "0" : !!cargarJSON("tenisVision.analisis", false), false);

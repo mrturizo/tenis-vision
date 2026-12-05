@@ -145,6 +145,15 @@ test("velocidad: la distancia sobre el tiempo, sin derivar la profundidad cuadro
   assert.ok(!Number.isFinite(velocidadSalida({ distanciaM: 0, t0: 0, t1: 0.2 }).kmh));
 });
 
+test("velocidad: con la escala calibrada el desplazamiento usa cm por píxel", () => {
+  const v = velocidadSalida({ distanciaM: 6, t0: 0, t1: 0.5, x0: 0, y0: 0, x1: 100, y1: 0, tam0: 40, tam1: 12, cmPorPx: 0.2 });
+  const camino = Math.hypot(6, 0.2);
+  cerca(v.dImagenM, 0.2);
+  cerca(v.kmh, camino / 0.5 * 3.6, 1e-6);
+  const sinEscala = velocidadSalida({ distanciaM: 6, t0: 0, t1: 0.5, x0: 0, y0: 0, x1: 100, y1: 0, tam0: 40, tam1: 12 });
+  assert.ok(Math.abs(sinEscala.dImagenM - v.dImagenM) > 0.01);
+});
+
 function serieDosGolpes() {
   const muestras = [];
   let t = 0;

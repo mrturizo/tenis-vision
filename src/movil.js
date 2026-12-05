@@ -226,8 +226,8 @@ export class VistaMovil {
   accion(a) {
     const h = this.hooks;
     if (a === "salir") return this.activar(false);
-    if (a === "camara") return document.querySelector("#btnCamara")?.click();
-    if (a === "demo") return document.querySelector("#btnDemo")?.click();
+    if (a === "camara") return h.camara ? h.camara() : document.querySelector("#btnCamara")?.click();
+    if (a === "demo") return h.demo ? h.demo() : document.querySelector("#btnDemo")?.click();
     if (a === "pausa") return document.querySelector("#btnPausa")?.click();
     if (a === "analisis") { h.alternarAnalisis?.(); return; }
     if (a === "grabar") { // graba el lienzo con el dibujo (la opción «grabar con dibujo» de la página)

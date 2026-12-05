@@ -82,6 +82,15 @@
   .tablero .hist { grid-column:1 / 3; } .tablero .mapa { grid-column:3 / 4; }
   canvas.grafica-pared { width:100%; height:140px; display:block; margin-top:6px; }
   @media (max-width:800px){ .tablero{ grid-template-columns:1fr; } .tablero .hist, .tablero .mapa{ grid-column:auto; } }
+  body.modo-pared .vis.movil label:has(#vistaAnalisis),
+  body.modo-pared #etiquetaAnalisis,
+  body.modo-pared .vm-etiqueta,
+  body.modo-pared .vm-botones [data-a="analisis"] { display:none !important; }
+  body.vista-movil.modo-pared #calPared {
+    position:fixed; z-index:70; overflow:auto; max-height:38vh;
+    left:max(8px, calc(50vw - 222px)); right:max(8px, calc(50vw - 222px));
+    top:calc(56px + env(safe-area-inset-top)); background:#0f172af2;
+  }
 
   /* celular */
   @media (max-width:640px){
