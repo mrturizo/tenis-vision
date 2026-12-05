@@ -2,7 +2,7 @@
 // REGLA: solo se ponen rangos que salen de una fuente citada. Si no hay rango
 // confiable, el valor queda en null y Martín puede escribir el suyo en Ajustes.
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.4.1";
 
 export const OPCIONES_POR_DEFECTO = {
   mano: "diestro",            // "diestro" | "zurdo"
@@ -13,7 +13,7 @@ export const OPCIONES_POR_DEFECTO = {
   seguirPelota: true,         // v0.3: seguimiento temporal de la pelota (filtro alfa-beta)
   rostroRecorte: true,        // v0.3: buscar el rostro en un recorte de la cabeza que da la pose
   rostroCadaN: 3,
-  umbralObjetos: 0.30,        // confianza mínima pelota/raqueta
+  umbralObjetos: 0.22,        // confianza mínima pelota/raqueta (0,30 dejaba fuera raquetas de frente y pelotas claras; el seguidor igual pide 0,3 para mantener la caja)
   raquetaMejorada: true,      // v0.4: raqueta elegida cerca de la muñeca, seguida entre cuadros, con punta y ángulo estimados
   pelotaPorColor: true,       // respaldo experimental: pelota amarilla-verde por color
   // Detección automática del golpe (parámetros de detección, NO de técnica):

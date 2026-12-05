@@ -1,6 +1,7 @@
+/* Tenis Visión — generado desde src/. No editar a mano. */
 (() => {
-  // src/config.js
-  var VERSION = "0.4.0";
+  // ../workspace/src/config.js
+  var VERSION = "0.4.1";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -17,8 +18,8 @@
     rostroRecorte: true,
     // v0.3: buscar el rostro en un recorte de la cabeza que da la pose
     rostroCadaN: 3,
-    umbralObjetos: 0.3,
-    // confianza mínima pelota/raqueta
+    umbralObjetos: 0.22,
+    // confianza mínima pelota/raqueta (0,30 dejaba fuera raquetas de frente y pelotas claras; el seguidor igual pide 0,3 para mantener la caja)
     raquetaMejorada: true,
     // v0.4: raqueta elegida cerca de la muñeca, seguida entre cuadros, con punta y ángulo estimados
     pelotaPorColor: true,
@@ -609,9 +610,51 @@
     }
   }
 
-  // src/raqueta.js
+  // ../workspace/src/raqueta.js
   var grados = (rad) => rad * 180 / Math.PI;
   var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  function recorteRaqueta({ muneca, codo = null, mano = null, tronco = 100, W = 1280, H = 720 } = {}) {
+    const T = Math.max(10, tronco || 100);
+    let dirx = 0, diry = -1, ante = 0;
+    if (codo) {
+      dirx = muneca.x - codo.x;
+      diry = muneca.y - codo.y;
+      ante = Math.hypot(dirx, diry);
+      if (ante > 1) {
+        dirx /= ante;
+        diry /= ante;
+      } else {
+        dirx = 0;
+        diry = -1;
+      }
+    }
+    if (mano) {
+      const hx = mano.x - muneca.x, hy = mano.y - muneca.y, hL = Math.hypot(hx, hy);
+      if (hL > 6) {
+        dirx = hx / hL;
+        diry = hy / hL;
+      }
+    }
+    const deFrente = ante > 0 && ante < 0.55 * T;
+    const empuje = deFrente ? 0.35 * T : Math.max(0.85 * Math.max(ante, 0.35 * T), 0.45 * T);
+    let cx = muneca.x + dirx * empuje, cy = muneca.y + diry * empuje;
+    let lado = deFrente ? Math.max(6.5 * T, 0.72 * Math.max(W, H)) : Math.max(5.2 * T, 3.6 * Math.max(ante, 1), empuje * 2 + 2.4 * Math.max(ante, 0.4 * T));
+    lado = Math.min(Math.max(W, H), Math.max(48, lado));
+    const mitad = lado / 2;
+    const limitar = (v, borde) => Math.min(Math.max(v, Math.min(mitad, borde)), Math.max(mitad, borde));
+    cx = limitar(cx, W - mitad);
+    cy = limitar(cy, H - mitad);
+    if (Math.abs(cx - muneca.x) > mitad * 0.9 || Math.abs(cy - muneca.y) > mitad * 0.9) {
+      cx = limitar(muneca.x, W - mitad);
+      cy = limitar(muneca.y, H - mitad);
+    }
+    return { cx, cy, lado, deFrente };
+  }
+  function puntoCercaDeCaja(p, caja, holgura) {
+    const dx = Math.max(0, Math.abs(p.x - caja.x) - caja.w / 2);
+    const dy = Math.max(0, Math.abs(p.y - caja.y) - caja.h / 2);
+    return Math.hypot(dx, dy) <= holgura;
+  }
   function salidaRayo(o, d, caja) {
     const x0 = caja.x - caja.w / 2, x1 = caja.x + caja.w / 2, y0 = caja.y - caja.h / 2, y1 = caja.y + caja.h / 2;
     let tmin = -Infinity, tmax = Infinity;
@@ -668,7 +711,7 @@
       }
       const T = tronco ?? 100;
       if (frescos) {
-        const cerca = (o) => Math.min(dist(o, muneca), otraMuneca ? dist(o, otraMuneca) : Infinity) <= this.radio * T;
+        const cerca = (o) => [muneca, otraMuneca].filter(Boolean).some((p) => dist(o, p) <= this.radio * T || puntoCercaDeCaja(p, o, 0.85 * T));
         const esperada = this.e ? { x: muneca.x + this.e.dx, y: muneca.y + this.e.dy } : null;
         let mejor = null, mejorPts = -Infinity;
         for (const o of cands) {
@@ -699,7 +742,7 @@
     }
   };
 
-  // src/detectores.js
+  // ../workspace/src/detectores.js
   var VER = "1.2.3";
   var CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
   var CDN_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`;
@@ -859,18 +902,21 @@
       }
       progreso("Cargando detector de pelota y raqueta\u2026");
       const rutaObj = this.op.modeloObjetos === "lite2" ? f.modelos.objetos_lite2 : f.modelos.objetos;
-      this.objetos = (await crearConRespaldo(mp.ObjectDetector, fileset, {
+      const obj = await crearConRespaldo(mp.ObjectDetector, fileset, {
         baseOptions: { modelAssetPath: rutaObj },
         runningMode: "IMAGE",
         scoreThreshold: 0.1,
         maxResults: 8,
         // el filtro real se aplica después, por clase (la raqueta sigue con umbral bajo si ya estaba siendo seguida)
         categoryAllowlist: ["sports ball", "tennis racket"]
-      }, cpu)).tarea;
+      }, true);
+      this.objetos = obj.tarea;
+      this.delegadoObjetos = obj.delegado;
       this.lienzoColor = document.createElement("canvas");
       this.lienzoRoi = document.createElement("canvas");
       this.lienzoCabeza = document.createElement("canvas");
-      progreso(`Listo (${f.origen}, ${this.delegado})`);
+      this.lienzoCompleto = document.createElement("canvas");
+      progreso(`Listo (${f.origen}, pose ${this.delegado}, objetos ${this.delegadoObjetos})`);
     }
     /** Recorta un cuadrado de la fuente en un lienzo. Devuelve {lienzo, x0, y0, k} (k = px fuente por px recorte). */
     recortar(lienzo2, fuente, cx, cy, lado, W, H, salida) {
@@ -884,6 +930,17 @@
       c.fillRect(0, 0, s, s);
       c.drawImage(fuente, x0, y0, lado, lado, 0, 0, s, s);
       return { lienzo: lienzo2, x0, y0, k: lado / s };
+    }
+    /** Copia del cuadro completo, reducida a 640 px en el lado largo, para el detector de objetos.
+     *  No se le pasa el <video>: tras la pose, el cuadro de la cámara a veces llega vacío al segundo modelo. */
+    prepararCompleto(fuente, W, H) {
+      const escala = Math.min(1, 640 / Math.max(W, H));
+      const w = Math.max(1, Math.round(W * escala)), h = Math.max(1, Math.round(H * escala));
+      const lienzo2 = this.lienzoCompleto;
+      lienzo2.width = w;
+      lienzo2.height = h;
+      lienzo2.getContext("2d").drawImage(fuente, 0, 0, w, h);
+      return { lienzo: lienzo2, x0: 0, y0: 0, k: W / w };
     }
     /** Procesa un cuadro. tMs debe crecer siempre. Devuelve {pose, mundo, rostros, pelota, raqueta}. */
     procesar(fuente, tMs) {
@@ -929,26 +986,38 @@
       if (this.cuadro % this.op.objetosCadaN === 0) {
         this.corridasObjetos++;
         const usarRoi = this.op.roiObjetos !== false && pose && muneca;
-        const completo = !usarRoi || this.corridasObjetos % 3 === 0;
         const lista = [];
-        try {
-          if (usarRoi) {
-            const rc = this.recortar(this.lienzoRoi, fuente, muneca.x, muneca.y, 4.4 * tronco, W, H);
-            for (const d of this.objetos.detect(rc.lienzo).detections ?? []) {
-              const c = d.categories?.[0], b = d.boundingBox;
-              if (!c) continue;
-              lista.push({ clase: c.categoryName, score: c.score, x: rc.x0 + (b.originX + b.width / 2) * rc.k, y: rc.y0 + (b.originY + b.height / 2) * rc.k, w: b.width * rc.k, h: b.height * rc.k, origen: "modelo (recorte)", min: c.categoryName === "sports ball" ? 0.27 : 0.2 });
+        const volcar = (dets, map, origen) => {
+          for (const d of dets ?? []) {
+            const c = d.categories?.[0], b = d.boundingBox;
+            if (!c || !b) continue;
+            lista.push({ clase: c.categoryName, score: c.score, x: map.x0 + (b.originX + b.width / 2) * map.k, y: map.y0 + (b.originY + b.height / 2) * map.k, w: b.width * map.k, h: b.height * map.k, origen, min: this.op.umbralObjetos });
+          }
+        };
+        let raquetaEnRecorte = false;
+        const correr = (fn) => {
+          try {
+            fn();
+          } catch (e) {
+            if (!this.avisoObjetos) {
+              this.avisoObjetos = true;
+              console.warn("Detector de objetos", e);
             }
           }
-          if (completo) {
-            for (const d of this.objetos.detect(fuente).detections ?? []) {
-              const c = d.categories?.[0], b = d.boundingBox;
-              if (!c) continue;
-              lista.push({ clase: c.categoryName, score: c.score, x: b.originX + b.width / 2, y: b.originY + b.height / 2, w: b.width, h: b.height, origen: "modelo", min: this.op.umbralObjetos });
-            }
-          }
-        } catch {
-        }
+        };
+        if (usarRoi) correr(() => {
+          const visible2 = (p) => p && (p.visibility ?? 1) > 0.3;
+          const P = (p) => ({ x: p.x * W, y: p.y * H });
+          const iCodo = this.op.mano === "zurdo" ? 13 : 14, iMano = this.op.mano === "zurdo" ? 19 : 20;
+          const geom = recorteRaqueta({ muneca, codo: visible2(pose[iCodo]) ? P(pose[iCodo]) : null, mano: visible2(pose[iMano]) ? P(pose[iMano]) : null, tronco, W, H });
+          const mapa = this.recortar(this.lienzoRoi, fuente, geom.cx, geom.cy, geom.lado, W, H);
+          volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo (recorte)");
+          raquetaEnRecorte = lista.some((o) => o.clase === "tennis racket" && o.score >= o.min);
+        });
+        if (!usarRoi || !raquetaEnRecorte || this.corridasObjetos % 4 === 0) correr(() => {
+          const mapa = this.prepararCompleto(fuente, W, H);
+          volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo");
+        });
         this.ultimosObjetos = lista.filter((o) => o.score >= o.min);
         this.raquetasCand = lista.filter((o) => o.clase === "tennis racket");
         if (this.ultimosObjetos.some((o) => o.clase === "sports ball")) this.corridasConPelota = (this.corridasConPelota ?? 0) + 1;
@@ -1028,7 +1097,7 @@
     }
   };
 
-  // src/geometria.js
+  // ../workspace/src/geometria.js
   var L = {
     // índices de MediaPipe Pose (33 puntos)
     nariz: 0,
@@ -1068,7 +1137,7 @@
     return ((d + 180) % 360 + 360) % 360 - 180;
   }
 
-  // src/biomecanica.js
+  // ../workspace/src/biomecanica.js
   function lados(mano) {
     const d = mano === "zurdo";
     return {
@@ -1167,7 +1236,7 @@
     return f;
   }
 
-  // src/golpes.js
+  // ../workspace/src/golpes.js
   var FASES_LADO = ["preparaci\xF3n", "swing", "impacto", "terminaci\xF3n"];
   var FASES_ARRIBA = ["preparaci\xF3n", "carga", "aceleraci\xF3n", "impacto", "terminaci\xF3n"];
   var TIPOS = {
@@ -1470,7 +1539,7 @@
     return "ok";
   }
 
-  // src/dibujo.js
+  // ../workspace/src/dibujo.js
   var CONEXIONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 31], [28, 32], [27, 29], [28, 30], [15, 19], [16, 20]];
   var COLOR_FASE = { "preparaci\xF3n": "#38bdf8", "carga": "#22c55e", "aceleraci\xF3n": "#f59e0b", "swing": "#f59e0b", "impacto": "#ef4444", "terminaci\xF3n": "#a78bfa", "listo": "#94a3b8", "sin pose": "#64748b" };
   var Dibujante = class {
@@ -1596,7 +1665,7 @@
     ctx2.fillText(txt, x + 4 * k, y - 1 * k);
   }
 
-  // src/historial.js
+  // ../workspace/src/historial.js
   var CLAVE = "tenisVision.sesiones.v1";
   var Historial = class {
     constructor() {
@@ -1667,7 +1736,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
   }
 
-  // src/graficas.js
+  // ../workspace/src/graficas.js
   function graficaLinea(canvas, puntos, { titulo = "", unidad = "", rango = null, etiquetasX = null } = {}) {
     const dpr = window.devicePixelRatio || 1;
     const W = canvas.clientWidth || 600, H = canvas.clientHeight || 240;
@@ -1746,7 +1815,7 @@
     });
   }
 
-  // src/main.js
+  // ../workspace/src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
   var WEB = document.documentElement.dataset.web === "1";
@@ -1826,6 +1895,7 @@
     detectores = nuevo;
     stats.origen = detectores.origen;
     stats.delegado = detectores.delegado;
+    stats.delegadoObjetos = detectores.delegadoObjetos || "CPU";
   }
   function reiniciarSesion(meta) {
     detector = new DetectorGolpes(op);
@@ -2175,7 +2245,7 @@
     stats.conPelotaSeguida = (stats.conPelotaSeguida ?? 0) + (det.pelota?.origen === "seguida" ? 1 : 0);
     const seg = (performance.now() - stats.inicio) / 1e3;
     stats.fps = stats.cuadros / Math.max(seg, 1e-3);
-    if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} \xB7 pose ${pct(stats.conPose)} \xB7 pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) \xB7 raqueta ${pct(stats.conRaqueta)} \xB7 rostro ${pct(stats.conRostro)} \xB7 ${modo === "camara" ? stats.fps.toFixed(0) + " fps" : ""} \xB7 ${stats.origen}/${stats.delegado}`;
+    if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} \xB7 pose ${pct(stats.conPose)} \xB7 pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) \xB7 raqueta ${pct(stats.conRaqueta)} \xB7 rostro ${pct(stats.conRostro)} \xB7 ${modo === "camara" ? stats.fps.toFixed(0) + " fps \xB7 " : ""}${stats.origen} \xB7 pose ${stats.delegado} \xB7 objetos ${stats.delegadoObjetos || "CPU"} \xB7 v${VERSION}`;
   }
   function resumenGolpes() {
     const p = Object.entries(stats.porTipo).map(([k, n]) => `${n} ${TIPOS[k].toLowerCase()}`).join(", ");
@@ -2429,8 +2499,10 @@
   else if (location.protocol === "file:") estado("Abriste el archivo directo: la c\xE1mara funciona, pero Chrome puede pedir permiso cada vez y los enlaces de YouTube no. Para todo, usa iniciar_windows.bat.");
   listarCamaras();
   revisarServidor();
-  if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http"))
-    navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker:", e.message));
+  if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch((e) => console.warn("service worker:", e.message));
+  }
   if (q.get("cuadro")) $("#cuadroACuadro").checked = true;
   for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if (q.get(k) != null) {
     const v = q.get(k);
