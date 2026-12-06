@@ -179,7 +179,7 @@ export class VistaMovil {
       </div>`;
     this.escenario.appendChild(d); this.capa = d;
     const $ = (s) => d.querySelector(s);
-    this.el = { cal: $(".vm-cal"), aviso: $(".vm-aviso"), estado: $(".vm-estado"), hoja: $(".vm-hoja"), n: $(".vm-n"), raq: $("#vmRaquetaCm"), linea: $("#vmLinea"), otraCaja: $("#vmOtraCaja"), otra: $("#vmOtraCm"), medidas: $('[data-a="medidas"]') };
+    this.el = { cal: $(".vm-cal"), chip: $(".vm-chip"), aviso: $(".vm-aviso"), estado: $(".vm-estado"), hoja: $(".vm-hoja"), n: $(".vm-n"), raq: $("#vmRaquetaCm"), linea: $("#vmLinea"), otraCaja: $("#vmOtraCaja"), otra: $("#vmOtraCm"), medidas: $('[data-a="medidas"]') };
     this.el.raq.value = this.ref.raquetaCm; this.el.linea.value = this.ref.linea; if (this.ref.otraCm) this.el.otra.value = this.ref.otraCm;
     d.querySelectorAll('input[name="vmRef"]').forEach((r) => { r.checked = r.value === this.ref.tipo; r.onchange = () => { this.ref.tipo = r.value; this.guardarRef(); this.pintarHoja(); }; });
     this.el.raq.onchange = () => { const v = parseFloat(this.el.raq.value); if (v > 0) { this.ref.raquetaCm = v; this.guardarRef(); } };
@@ -289,7 +289,31 @@ export class VistaMovil {
     const a = this.el.aviso; a.textContent = txt; a.hidden = false; clearTimeout(this.tAviso);
     if (!fijo) this.tAviso = setTimeout(() => (a.hidden = true), 4500);
   }
-  pintarCal() { this.el.cal.textContent = this.cal.ok ? this.cal.resumen() : "sin calibrar · toca para ver cm"; this.capa.classList.toggle("vm-calibrada", this.cal.ok); }
+  /**
+   * En el modo pared la cámara en vivo no aplica, y «sin calibrar» es de la raqueta.
+   * El botón Cámara del dock se oculta. El chip solo sigue si hay escala, y entonces
+   * muestra la distancia y las esquinas de la pared.
+   */
+  aplicarModoPared(activo, texto) {
+    this.modoPared = !!activo;
+    this.textoPared = texto || null;
+    this.capa.classList.toggle("vm-pared", this.modoPared);
+    const cam = this.capa.querySelector('[data-a="camara"]');
+    if (cam) cam.hidden = this.modoPared;
+    this.pintarCal();
+  }
+  pintarCal() {
+    if (this.modoPared) {
+      const mostrar = this.cal.ok && !!this.textoPared;
+      this.el.chip.hidden = !mostrar;
+      if (mostrar) this.el.cal.textContent = this.textoPared;
+      this.capa.classList.toggle("vm-calibrada", mostrar);
+      return;
+    }
+    this.el.chip.hidden = false;
+    this.el.cal.textContent = this.cal.ok ? this.cal.resumen() : "sin calibrar · toca para ver cm";
+    this.capa.classList.toggle("vm-calibrada", this.cal.ok);
+  }
   pintarMedidas() { this.el.medidas.classList.toggle("activo", this.mostrarMedidas); }
   pintarHoja() {
     this.el.otraCaja.hidden = this.el.linea.value !== "otra";

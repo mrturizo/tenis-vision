@@ -9,7 +9,7 @@ import { graficaLinea } from "./graficas.js";
 import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
 import { VistaMovil } from "./movil.js";
 import { VistaAnalisis, OPCIONES_ETIQUETA } from "./analisis.js";
-import { homografiaDesdeEsquinas, extraerGolpes, resumenPared, htmlTablero, dibujarBarrasVelocidad, dibujarMapaImpactos, poseEnPixeles } from "./pared.js";
+import { homografiaDesdeEsquinas, extraerGolpes, resumenPared, htmlTablero, dibujarBarrasVelocidad, dibujarMapaImpactos, poseEnPixeles, textoCalibracionPared } from "./pared.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -415,10 +415,12 @@ function ponerModo(m) {
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = true));
     if (detectores) detectores.modoPared = false;
     renderTableroPared(false);
+    plegarCalPared(calPared.esquinas.length === 4);
     estado("Práctica contra la pared: sube un video grabado, escribe la distancia a la pared y marca las 4 esquinas. La cámara en vivo no está en este modo.");
   } else {
     if (detectores) detectores.modoPared = false;
     if (analisisAntesDePared) { analisisAntesDePared = null; ponerAnalisis(true, false); }
+    plegarCalPared(false);
     sesionPared = null;
     vistaTrazado = $("#vistaTrazado").checked;
     document.querySelector(".pestanas button.activa")?.click();
@@ -430,9 +432,18 @@ function seekVideo(t) {
     if (!video.videoWidth) { resolve(); return; }
     const destino = Math.min(Math.max(0, t), Math.max(0, (video.duration || t) - 0.001));
     if (video.readyState >= 2 && Math.abs(video.currentTime - destino) < 0.0008) { resolve(); return; }
-    const fin = () => { video.removeEventListener("seeked", fin); resolve(); };
+    let listo = false;
+    const fin = () => {
+      if (listo) return;
+      listo = true;
+      video.removeEventListener("seeked", fin);
+      clearTimeout(tope);
+      resolve();
+    };
+    // Con el video oculto, Chrome a veces no dispara seeked al volver a 0.
+    const tope = setTimeout(fin, 700);
     video.addEventListener("seeked", fin);
-    try { video.currentTime = destino; } catch { video.removeEventListener("seeked", fin); resolve(); }
+    try { video.currentTime = destino; } catch { fin(); }
   });
 }
 function coordLienzo(ev) {
@@ -444,12 +455,74 @@ function actualizarBotonAnalizar() {
   const btn = $("#btnAnalizarPared"); if (!btn) return;
   btn.disabled = !(appModo === "pared" && video.videoWidth && calPared.esquinas.length === 4 && parseFloat($("#distanciaPared").value) > 0 && !corriendo);
 }
+function plegarCalPared(plegar) {
+  const cal = $("#calPared"); if (!cal) return;
+  cal.classList.toggle("plegada", !!plegar);
+  const resumen = $("#resumenPared");
+  if (resumen) {
+    const d = parseFloat($("#distanciaPared").value);
+    const n = calPared.esquinas.length;
+    const metros = d > 0 ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(d)} m` : "sin distancia";
+    const marcas = n === 4 ? "4 esquinas" : `${n} de 4 esquinas`;
+    resumen.textContent = `Pared · ${metros} · ${marcas}`;
+  }
+  actualizarChipPared();
+}
+function actualizarChipPared() {
+  if (typeof movil === "undefined") return;
+  const texto = appModo === "pared"
+    ? textoCalibracionPared({
+      distancia: parseFloat($("#distanciaPared")?.value),
+      esquinas: calPared.esquinas.length,
+      tieneEscala: !!movil.cal?.ok,
+    })
+    : null;
+  movil.aplicarModoPared(appModo === "pared", texto);
+}
+async function cuadroPresentado() {
+  if (typeof video.requestVideoFrameCallback !== "function") return;
+  await new Promise((resolve) => {
+    const tope = setTimeout(resolve, 500);
+    video.requestVideoFrameCallback(() => { clearTimeout(tope); resolve(); });
+  });
+}
+function cuadroEnNegro(W, H) {
+  const px = ctx.getImageData(Math.floor(W / 2), Math.min(H - 1, Math.floor(H * 0.28)), 1, 1).data;
+  return px[0] + px[1] + px[2] < 12;
+}
 async function mostrarCuadroPared(t = 0) {
   if (!video.videoWidth) return;
-  await seekVideo(t);
+  // Chrome deja el cuadro 0 en negro si el video está oculto y currentTime ya es 0:
+  // drawImage no tiene píxeles todavía. Un seek corto, y si hace falta un play mudo, lo presenta.
+  const quiereCero = !(t > 0);
+  const salto = quiereCero && video.duration > 0.05 ? Math.min(1 / 30, video.duration / 2) : t;
+  await seekVideo(salto);
+  await cuadroPresentado();
   const W = video.videoWidth, H = video.videoHeight;
   if (lienzo.width !== W || lienzo.height !== H) { lienzo.width = W; lienzo.height = H; }
   ctx.drawImage(video, 0, 0, W, H);
+  if (quiereCero && salto > 0 && !cuadroEnNegro(W, H)) {
+    // El cuadro 0 a veces sigue en negro. Se conserva el de 1/30, que ya tiene la pared.
+    const respaldo = ctx.getImageData(0, 0, W, H);
+    await seekVideo(0);
+    await cuadroPresentado();
+    ctx.drawImage(video, 0, 0, W, H);
+    if (cuadroEnNegro(W, H)) ctx.putImageData(respaldo, 0, 0);
+  } else if (cuadroEnNegro(W, H)) {
+    try {
+      const estilo = video.style.display;
+      video.style.display = "block";
+      video.style.position = "fixed";
+      video.style.left = "-4000px";
+      video.style.width = "8px";
+      video.style.height = "8px";
+      await Promise.race([video.play(), new Promise((r) => setTimeout(r, 800))]);
+      await cuadroPresentado();
+      video.pause();
+      video.style.display = estilo || "none";
+      ctx.drawImage(video, 0, 0, W, H);
+    } catch { /* sin gesto, se queda el seek */ }
+  }
   dibujarMarcasPared(W, H);
 }
 function dibujarMarcasPared(W, H) {
@@ -487,7 +560,7 @@ function dibujarMarcasPared(W, H) {
   ctx.fillStyle = "rgba(2,6,23,.72)"; ctx.fillRect(W - tw - 8 * k, H - 26 * k, tw, 18 * k);
   ctx.fillStyle = "#e2e8f0"; ctx.fillText(txt, W - tw - 2 * k, H - 13 * k);
 }
-function recalcularPared() {
+function recalcularPared(cerrado = false) {
   if (!sesionPared) return;
   sesionPared.golpes = extraerGolpes(sesionPared.muestras, {
     alto: video.videoHeight || 0,
@@ -495,6 +568,7 @@ function recalcularPared() {
     mano: op.mano,
     homografia: sesionPared.H,
     cmPorPx: movil.cal.ok ? movil.cal.cmPorPx : null,
+    cerrado,
   });
 }
 function renderTableroPared(terminado) {
@@ -522,6 +596,7 @@ function acumularPared(t, det, W, H) {
     sesionPared.muestras.push({
       t, frame: sesionPared.cuadro, x: pelota.x, y: pelota.y, tam: (pelota.w + pelota.h) / 2,
       hombroI: pose.hombroI, hombroD: pose.hombroD, nariz: pose.nariz, tronco: pose.tronco,
+      munecaI: pose.munecaI, munecaD: pose.munecaD,
     });
   }
   if (sesionPared.cuadro % 5 === 0) recalcularPared();
@@ -550,6 +625,7 @@ async function cargarVideoPared(url, nombre) {
   sesionPared = null;
   modo = "video";
   marcandoPared = true;
+  plegarCalPared(false);
   window.__tenis.terminado = false;
   await mostrarCuadroPared(0);
   actualizarAvisoPared("Haz clic en las 4 esquinas de la pared: 1 arriba a la izquierda, 2 arriba a la derecha, 3 abajo a la derecha, 4 abajo a la izquierda.");
@@ -567,7 +643,8 @@ async function cargarEjemploPared() {
   calPared.esquinas = [{ x: 80, y: 30 }, { x: 560, y: 30 }, { x: 560, y: 220 }, { x: 80, y: 220 }];
   marcandoPared = false;
   await mostrarCuadroPared(0);
-  actualizarAvisoPared("Ejemplo sintético: la pared ya está marcada (el rectángulo gris) y la distancia es 5 m. Pulsa Analizar, o borra las marcas y pon las tuyas.");
+  plegarCalPared(true);
+  actualizarAvisoPared("Ejemplo sintético: la pared ya está marcada (el rectángulo gris) y la distancia es 5 m. Pulsa Analizar, o cambia las marcas.");
   actualizarBotonAnalizar();
 }
 async function analizarPared() {
@@ -579,6 +656,7 @@ async function analizarPared() {
   if (!video.videoWidth) { actualizarAvisoPared("Primero sube un video."); return; }
   sesionPared = { H, distancia, muestras: [], golpes: [], estela: [], cuadro: 0, total: 0 };
   marcandoPared = false;
+  plegarCalPared(true);
   renderTableroPared(false);
   await buclePared();
 }
@@ -615,7 +693,7 @@ async function buclePared() {
       if (sesionPared.cuadro % 6 === 0) await new Promise((r) => setTimeout(r, 0));
     }
     if (gen !== generacion) return;
-    recalcularPared();
+    recalcularPared(true);
     renderTableroPared(true);
     const r = resumenPared(sesionPared.golpes);
     estado(`Listo: ${r.golpes} golpe(s) contra la pared. Las velocidades son una estimación de la cámara.`);
@@ -643,6 +721,7 @@ async function arranqueParedURL() {
     marcandoPared = false;
     await mostrarCuadroPared(0);
     actualizarAvisoPared("Esquinas tomadas de la dirección. Revisa el cuadrilátero y pulsa Analizar.");
+    plegarCalPared(true);
   }
   actualizarBotonAnalizar();
   if (q.get("auto") === "1") await analizarPared();
@@ -794,13 +873,19 @@ $("#btnMarcarPared").onclick = () => {
   if (!video.videoWidth) { actualizarAvisoPared("Primero sube un video: el botón «Analizar video» o «Video de ejemplo»."); return; }
   calPared.esquinas = [];
   marcandoPared = true;
+  plegarCalPared(false);
   actualizarBotonAnalizar();
   mostrarCuadroPared(video.currentTime || 0);
   actualizarAvisoPared("Clic 1 de 4: esquina de arriba a la izquierda de la pared.");
 };
+$("#btnEditarPared").onclick = () => {
+  plegarCalPared(false);
+  actualizarAvisoPared("Puedes cambiar la distancia o volver a marcar las 4 esquinas. Al terminar, pulsa Analizar.");
+};
 $("#btnBorrarEsquinas").onclick = () => {
   calPared.esquinas = [];
   marcandoPared = true;
+  plegarCalPared(false);
   actualizarBotonAnalizar();
   if (video.videoWidth) mostrarCuadroPared(video.currentTime || 0);
   actualizarAvisoPared("Marcas borradas. Vuelve a hacer clic en las 4 esquinas.");
@@ -808,7 +893,7 @@ $("#btnBorrarEsquinas").onclick = () => {
 $("#btnAnalizarPared").onclick = () => analizarPared().catch((e) => estado("Error: " + e.message));
 $("#btnEjemploPared").onclick = () => cargarEjemploPared().catch((e) => estado("Error: " + e.message));
 $("#btnGuiaPared").onclick = () => document.querySelector('.pestanas button[data-p="pGuia"]')?.click();
-$("#distanciaPared").oninput = actualizarBotonAnalizar;
+$("#distanciaPared").oninput = () => { actualizarBotonAnalizar(); if ($("#calPared")?.classList.contains("plegada")) plegarCalPared(true); };
 lienzo.addEventListener("click", (ev) => {
   if (appModo !== "pared" || !marcandoPared || analisisPared || corriendo || !video.videoWidth) return;
   if (movil.marcando) return;
@@ -819,6 +904,7 @@ lienzo.addEventListener("click", (ev) => {
     marcandoPared = false;
     const H = homografiaDesdeEsquinas(calPared.esquinas);
     actualizarAvisoPared(H ? "Pared marcada. Si el cuadrilátero amarillo coincide con la pared, pulsa Analizar." : "Esas marcas se cruzan o quedan muy juntas. Bórralas y márcalas otra vez, en orden.");
+    if (H) plegarCalPared(true);
   } else actualizarAvisoPared(`Esquina ${calPared.esquinas.length} de 4. Siguiente: ${ORDEN_ESQUINAS[calPared.esquinas.length]}.`);
   actualizarBotonAnalizar();
 });

@@ -1,4 +1,4 @@
-/* Tenis Visión — generado desde src/. No editar a mano. */
+/* Tenis Visi\u00f3n \u2014 generado desde src/. No editar a mano. */
 (() => {
   // src/config.js
   var VERSION = "0.8.0";
@@ -989,7 +989,16 @@
         return "indeterminado";
     }
   }
-  function clasificarLado({ xPelota, hombroI, hombroD, nariz = null, mano = "diestro", tronco = null } = {}) {
+  function clasificarLado({
+    xPelota,
+    hombroI,
+    hombroD,
+    nariz = null,
+    mano = "diestro",
+    tronco = null,
+    munecaD = null,
+    munecaI = null
+  } = {}) {
     if (!hombroI || !hombroD || !Number.isFinite(xPelota) || !Number.isFinite(hombroI.x) || !Number.isFinite(hombroD.x))
       return { tipo: "indeterminado", fiable: false, miraACamara: false };
     const medio = (hombroI.x + hombroD.x) / 2;
@@ -1001,11 +1010,36 @@
     }
     let delta = xPelota - medio;
     if (miraACamara) delta = -delta;
+    const deLado = tronco != null && tronco > 0 && ancho < 0.22 * tronco;
+    if (munecaD && munecaI && Number.isFinite(munecaD.x) && Number.isFinite(munecaI.x) && tronco > 0) {
+      const sep = Math.hypot(munecaD.x - munecaI.x, (munecaD.y || 0) - (munecaI.y || 0));
+      let centro = (munecaD.x + munecaI.x) / 2 - medio;
+      if (miraACamara) centro = -centro;
+      const delLadoReves = mano === "zurdo" ? centro > 0 : centro < 0;
+      if (sep > 6 && sep < tronco * 0.48 && delLadoReves && Math.abs(centro) >= 10) {
+        return { tipo: "reves", fiable: true, miraACamara };
+      }
+    }
+    const muneca = mano === "zurdo" ? munecaI : munecaD;
+    let conMuneca = false;
+    if (muneca && Number.isFinite(muneca.x)) {
+      let dw = muneca.x - medio;
+      if (miraACamara) dw = -dw;
+      const clara = Math.abs(dw) >= (deLado ? 12 : ancho * 0.18);
+      if (deLado && clara) {
+        delta = dw;
+        conMuneca = true;
+      } else if (!deLado && clara && Math.abs(dw) > Math.abs(delta)) {
+        delta = dw;
+        conMuneca = true;
+      }
+    }
+    if (deLado && !conMuneca) return { tipo: "indeterminado", fiable: false, miraACamara };
     const margen = Math.max(ancho * 0.08, 1e-6);
     if (Math.abs(delta) <= margen) return { tipo: "indeterminado", fiable: false, miraACamara };
     const tipo = tipoPorMano(mano, delta > 0);
-    const deLado = tronco != null && tronco > 0 && ancho < 0.35 * tronco;
-    return { tipo, fiable: tipo !== "indeterminado" && !deLado, miraACamara };
+    const fiable = tipo !== "indeterminado" && (!deLado || conMuneca);
+    return { tipo, fiable, miraACamara };
   }
   function velocidadSalida({
     distanciaM,
@@ -1033,117 +1067,163 @@
     const ms = caminoM / dt;
     return { kmh: ms * 3.6, ms, caminoM, dt, dImagenM };
   }
-  function mediana3(a) {
+  function mediana3(a, tiempos = null) {
     const o = a.slice();
     for (let i = 1; i < a.length - 1; i++) {
+      if (tiempos && (tiempos[i] - tiempos[i - 1] > 0.2 || tiempos[i + 1] - tiempos[i] > 0.2)) continue;
       const t = [a[i - 1], a[i], a[i + 1]].sort((x, y) => x - y);
       o[i] = t[1];
     }
     return o;
-  }
-  function localesMax(score, ok) {
-    const out = [];
-    const n = score.length;
-    let i = 0;
-    while (i < n) {
-      let j = i;
-      while (j + 1 < n && score[j + 1] === score[i]) j++;
-      const prev = i === 0 ? -Infinity : score[i - 1];
-      const next = j === n - 1 ? -Infinity : score[j + 1];
-      if (score[i] > prev && score[i] > next && ok(j)) out.push(j);
-      i = j + 1;
-    }
-    return out;
   }
   function extraerGolpes(muestras, {
     alto = 0,
     distanciaM = 0,
     mano = "diestro",
     homografia = null,
-    minVuelo = 0.08,
+    minVuelo = 0.2,
     maxVuelo = 1.5,
     caidaTamano = 0.85,
-    cmPorPx = null
+    cmPorPx = null,
+    cerrado = false
   } = {}) {
     const crudas = (muestras || []).filter((m) => m && Number.isFinite(m.t) && Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.tam) && m.tam > 0).slice().sort((a, b) => a.t - b.t);
     if (crudas.length < 4) return [];
     const tamS = mediana3(crudas.map((m) => m.tam));
-    const yS = mediana3(crudas.map((m) => m.y));
-    const maxTam = Math.max(...tamS);
-    const minTam = Math.min(...tamS);
+    const yS = mediana3(crudas.map((m) => m.y), crudas.map((m) => m.t));
+    const orden = tamS.slice().sort((a, b) => a - b);
+    const p90 = orden[Math.min(orden.length - 1, Math.floor(orden.length * 0.9))];
+    const tamR = tamS.map((t) => Math.min(t, p90));
+    const maxTam = Math.max(...tamR);
+    const minTam = Math.min(...tamR);
     if (!(maxTam > minTam * 1.25)) return [];
-    const Himg = alto > 0 ? alto : Math.max(...yS, 1);
-    const sR = tamS.map((tam, i) => tam / maxTam + 0.35 * (yS[i] / Himg));
-    const sP = tamS.map((tam, i) => 1 - tam / maxTam + 0.35 * (1 - yS[i] / Himg));
-    const raquetas = localesMax(sR, (i) => tamS[i] >= maxTam * 0.6);
-    const paredes = localesMax(sP, (i) => tamS[i] <= maxTam * 0.8);
-    const eventos = [
-      ...raquetas.map((i) => ({ i, clase: "raqueta" })),
-      ...paredes.map((i) => ({ i, clase: "pared" }))
-    ].sort((a, b) => a.i - b.i || (a.clase === "raqueta" ? -1 : 1));
+    const subidaMin = Math.max(18, (alto > 0 ? alto : 0) * 0.05);
+    const n = crudas.length;
     const golpes = [];
-    let esperando = "raqueta";
-    let abierto = null;
-    for (const e of eventos) {
-      if (e.clase === "raqueta" && esperando === "raqueta") {
-        abierto = e;
-        esperando = "pared";
-      } else if (e.clase === "raqueta" && esperando === "pared") {
-        if (!abierto || sR[e.i] > sR[abierto.i]) abierto = e;
-      } else if (e.clase === "pared" && esperando === "pared" && abierto) {
-        const a = crudas[abierto.i], b = crudas[e.i];
-        const dt = b.t - a.t;
-        if (dt < minVuelo) continue;
-        if (dt > maxVuelo) {
-          esperando = "raqueta";
-          abierto = null;
-          continue;
+    let ultimoT = -Infinity;
+    let ultimoY = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const prev = i === 0 ? -Infinity : yS[i - 1];
+      const next = i === n - 1 ? -Infinity : yS[i + 1];
+      if (!(yS[i] >= prev && yS[i] >= next)) continue;
+      if (!(tamR[i] >= maxTam * 0.28)) continue;
+      if (!(yS[i] > ultimoY + 8) || !(crudas[i].t > ultimoT)) continue;
+      let c = i;
+      while (c + 1 < n && yS[c + 1] === yS[c] && tamR[c + 1] >= maxTam * 0.28) c++;
+      let c0 = c;
+      while (c0 > 0 && crudas[c].t - crudas[c0 - 1].t <= 0.8 && crudas[c0 - 1].t > ultimoT && yS[c0 - 1] >= yS[c] - 20) c0--;
+      const contacto = crudas[c0];
+      let pico = c0;
+      let cerro = false;
+      const caida = Math.max(12, subidaMin * 0.45);
+      for (let j = c0 + 1; j < n && crudas[j].t - contacto.t <= maxVuelo; j++) {
+        if (yS[j] < yS[pico]) pico = j;
+        else if (yS[j] > yS[pico] + caida && crudas[j].t - crudas[pico].t > 0.04) {
+          cerro = true;
+          break;
         }
-        if (!(tamS[e.i] < tamS[abierto.i] * caidaTamano)) continue;
-        if (homografia && !dentroDePared(aplicarHomografia(homografia, b.x, b.y), 0.2)) continue;
-        const lado = clasificarLado({
-          xPelota: a.x,
-          hombroI: a.hombroI,
-          hombroD: a.hombroD,
-          nariz: a.nariz,
-          mano,
-          tronco: a.tronco
-        });
-        const vel = velocidadSalida({
-          distanciaM,
-          t0: a.t,
-          t1: b.t,
-          x0: a.x,
-          y0: a.y,
-          x1: b.x,
-          y1: b.y,
-          tam0: a.tam,
-          tam1: b.tam,
-          cmPorPx
-        });
-        if (!(vel.kmh <= 180)) continue;
-        const uv = homografia ? aplicarHomografia(homografia, b.x, b.y) : null;
-        golpes.push({
-          numero: golpes.length + 1,
-          tipo: lado.tipo,
-          fiableLado: lado.fiable,
-          tContacto: a.t,
-          tImpacto: b.t,
-          frameContacto: a.frame ?? null,
-          frameImpacto: b.frame ?? null,
-          xContacto: a.x,
-          yContacto: a.y,
-          tamContacto: a.tam,
-          xImpacto: b.x,
-          yImpacto: b.y,
-          tamImpacto: b.tam,
-          velocidadKmh: vel.kmh,
-          impacto: uv,
-          dentro: dentroDePared(uv, 0.08)
-        });
-        esperando = "raqueta";
-        abierto = null;
       }
+      if (pico === c0) {
+        i = c;
+        continue;
+      }
+      if (!cerro && !cerrado) {
+        i = c;
+        continue;
+      }
+      let teletransporte = false;
+      for (let j = c0 + 1; j <= pico; j++) {
+        const paso = Math.hypot(crudas[j].x - crudas[j - 1].x, crudas[j].y - crudas[j - 1].y);
+        const dtPaso = crudas[j].t - crudas[j - 1].t;
+        if (paso > 160 && dtPaso <= 0.12 && yS[j] <= yS[pico] + 4) teletransporte = true;
+      }
+      if (teletransporte) {
+        i = c;
+        continue;
+      }
+      const impacto = crudas[pico];
+      const dt = impacto.t - contacto.t;
+      if (dt < minVuelo || dt > maxVuelo) {
+        i = c;
+        continue;
+      }
+      if (!(yS[pico] < yS[c0] - subidaMin)) {
+        i = c;
+        continue;
+      }
+      if (tamR[pico] > maxTam * 0.92) {
+        i = c;
+        continue;
+      }
+      const uv = homografia ? aplicarHomografia(homografia, impacto.x, impacto.y) : null;
+      if (homografia && (!dentroDePared(uv, 0.08) || uv.v > 0.92)) {
+        i = c;
+        continue;
+      }
+      let poseM = contacto;
+      for (let k = 0; k <= c; k++) {
+        const m = crudas[k];
+        if (m.t <= ultimoT || m.t < contacto.t - 0.45 || m.t > contacto.t) continue;
+        if ((m.y ?? 0) >= (poseM.y ?? 0)) poseM = m;
+      }
+      let poseLado = poseM;
+      if (!(poseM.munecaD && poseM.munecaI)) {
+        for (let k = 0; k < n; k++) {
+          const m = crudas[k];
+          if (Math.abs(m.t - poseM.t) > 0.12) continue;
+          if (m.munecaD && m.munecaI) {
+            poseLado = m;
+            break;
+          }
+        }
+      }
+      const lado = clasificarLado({
+        xPelota: poseLado.x,
+        hombroI: poseLado.hombroI,
+        hombroD: poseLado.hombroD,
+        nariz: poseLado.nariz,
+        mano,
+        tronco: poseLado.tronco,
+        munecaD: poseLado.munecaD,
+        munecaI: poseLado.munecaI
+      });
+      const vel = velocidadSalida({
+        distanciaM,
+        t0: poseM.t,
+        t1: impacto.t,
+        x0: poseM.x,
+        y0: poseM.y,
+        x1: impacto.x,
+        y1: impacto.y,
+        tam0: poseM.tam,
+        tam1: impacto.tam,
+        cmPorPx
+      });
+      if (!(vel.kmh <= 180)) {
+        i = c;
+        continue;
+      }
+      golpes.push({
+        numero: golpes.length + 1,
+        tipo: lado.tipo,
+        fiableLado: lado.fiable,
+        tContacto: poseM.t,
+        tImpacto: impacto.t,
+        frameContacto: poseM.frame ?? null,
+        frameImpacto: impacto.frame ?? null,
+        xContacto: poseM.x,
+        yContacto: poseM.y,
+        tamContacto: poseM.tam,
+        xImpacto: impacto.x,
+        yImpacto: impacto.y,
+        tamImpacto: impacto.tam,
+        velocidadKmh: vel.kmh,
+        impacto: uv,
+        dentro: dentroDePared(uv, 0.08)
+      });
+      ultimoT = impacto.t;
+      ultimoY = impacto.y;
+      i = pico;
     }
     return golpes;
   }
@@ -1166,6 +1246,12 @@
       promedioDerecha: media(de("derecha")),
       promedioReves: media(de("reves"))
     };
+  }
+  function textoCalibracionPared({ distancia = null, esquinas = 0, tieneEscala = false } = {}) {
+    if (!tieneEscala) return null;
+    const metros = Number.isFinite(distancia) && distancia > 0 ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(distancia)} m` : "sin distancia";
+    const marcas = esquinas === 4 ? "4 esquinas" : `${esquinas} de 4 esquinas`;
+    return `pared \xB7 ${metros} \xB7 ${marcas}`;
   }
   function colorVelocidad(kmh) {
     if (!Number.isFinite(kmh)) return "#64748b";
@@ -1282,9 +1368,10 @@
     }
   }
   function poseEnPixeles(pose, W, H) {
-    if (!pose) return { hombroI: null, hombroD: null, nariz: null, tronco: null };
+    if (!pose) return { hombroI: null, hombroD: null, munecaI: null, munecaD: null, nariz: null, tronco: null };
     const P = (i) => pose[i] ? { x: pose[i].x * W, y: pose[i].y * H, z: pose[i].z ?? 0, visibility: pose[i].visibility ?? 1 } : null;
     const hombroI = P(L.hombroI), hombroD = P(L.hombroD), nariz = P(L.nariz);
+    const munecaI = P(L.munecaI), munecaD = P(L.munecaD);
     const caderaI = P(L.caderaI), caderaD = P(L.caderaD);
     let tronco = null;
     if (hombroI && hombroD && caderaI && caderaD) {
@@ -1296,6 +1383,8 @@
     return {
       hombroI: visible3(hombroI) ? hombroI : null,
       hombroD: visible3(hombroD) ? hombroD : null,
+      munecaI: visible3(munecaI) ? munecaI : null,
+      munecaD: visible3(munecaD) ? munecaD : null,
       nariz: visible3(nariz) ? nariz : null,
       tronco
     };
@@ -2915,7 +3004,7 @@
       this.escenario.appendChild(d);
       this.capa = d;
       const $2 = (s) => d.querySelector(s);
-      this.el = { cal: $2(".vm-cal"), aviso: $2(".vm-aviso"), estado: $2(".vm-estado"), hoja: $2(".vm-hoja"), n: $2(".vm-n"), raq: $2("#vmRaquetaCm"), linea: $2("#vmLinea"), otraCaja: $2("#vmOtraCaja"), otra: $2("#vmOtraCm"), medidas: $2('[data-a="medidas"]') };
+      this.el = { cal: $2(".vm-cal"), chip: $2(".vm-chip"), aviso: $2(".vm-aviso"), estado: $2(".vm-estado"), hoja: $2(".vm-hoja"), n: $2(".vm-n"), raq: $2("#vmRaquetaCm"), linea: $2("#vmLinea"), otraCaja: $2("#vmOtraCaja"), otra: $2("#vmOtraCm"), medidas: $2('[data-a="medidas"]') };
       this.el.raq.value = this.ref.raquetaCm;
       this.el.linea.value = this.ref.linea;
       if (this.ref.otraCm) this.el.otra.value = this.ref.otraCm;
@@ -3130,7 +3219,28 @@
       clearTimeout(this.tAviso);
       if (!fijo) this.tAviso = setTimeout(() => a.hidden = true, 4500);
     }
+    /**
+     * En el modo pared la cámara en vivo no aplica, y «sin calibrar» es de la raqueta.
+     * El botón Cámara del dock se oculta. El chip solo sigue si hay escala, y entonces
+     * muestra la distancia y las esquinas de la pared.
+     */
+    aplicarModoPared(activo, texto) {
+      this.modoPared = !!activo;
+      this.textoPared = texto || null;
+      this.capa.classList.toggle("vm-pared", this.modoPared);
+      const cam = this.capa.querySelector('[data-a="camara"]');
+      if (cam) cam.hidden = this.modoPared;
+      this.pintarCal();
+    }
     pintarCal() {
+      if (this.modoPared) {
+        const mostrar = this.cal.ok && !!this.textoPared;
+        this.el.chip.hidden = !mostrar;
+        if (mostrar) this.el.cal.textContent = this.textoPared;
+        this.capa.classList.toggle("vm-calibrada", mostrar);
+        return;
+      }
+      this.el.chip.hidden = false;
       this.el.cal.textContent = this.cal.ok ? this.cal.resumen() : "sin calibrar \xB7 toca para ver cm";
       this.capa.classList.toggle("vm-calibrada", this.cal.ok);
     }
@@ -3848,6 +3958,7 @@
       document.querySelectorAll(".panel").forEach((p) => p.hidden = true);
       if (detectores) detectores.modoPared = false;
       renderTableroPared(false);
+      plegarCalPared(calPared.esquinas.length === 4);
       estado("Pr\xE1ctica contra la pared: sube un video grabado, escribe la distancia a la pared y marca las 4 esquinas. La c\xE1mara en vivo no est\xE1 en este modo.");
     } else {
       if (detectores) detectores.modoPared = false;
@@ -3855,6 +3966,7 @@
         analisisAntesDePared = null;
         ponerAnalisis(true, false);
       }
+      plegarCalPared(false);
       sesionPared = null;
       vistaTrazado = $("#vistaTrazado").checked;
       document.querySelector(".pestanas button.activa")?.click();
@@ -3872,16 +3984,20 @@
         resolve();
         return;
       }
+      let listo = false;
       const fin = () => {
+        if (listo) return;
+        listo = true;
         video.removeEventListener("seeked", fin);
+        clearTimeout(tope);
         resolve();
       };
+      const tope = setTimeout(fin, 700);
       video.addEventListener("seeked", fin);
       try {
         video.currentTime = destino;
       } catch {
-        video.removeEventListener("seeked", fin);
-        resolve();
+        fin();
       }
     });
   }
@@ -3898,15 +4014,77 @@
     if (!btn) return;
     btn.disabled = !(appModo === "pared" && video.videoWidth && calPared.esquinas.length === 4 && parseFloat($("#distanciaPared").value) > 0 && !corriendo);
   }
+  function plegarCalPared(plegar) {
+    const cal = $("#calPared");
+    if (!cal) return;
+    cal.classList.toggle("plegada", !!plegar);
+    const resumen = $("#resumenPared");
+    if (resumen) {
+      const d = parseFloat($("#distanciaPared").value);
+      const n = calPared.esquinas.length;
+      const metros = d > 0 ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(d)} m` : "sin distancia";
+      const marcas = n === 4 ? "4 esquinas" : `${n} de 4 esquinas`;
+      resumen.textContent = `Pared \xB7 ${metros} \xB7 ${marcas}`;
+    }
+    actualizarChipPared();
+  }
+  function actualizarChipPared() {
+    if (typeof movil === "undefined") return;
+    const texto = appModo === "pared" ? textoCalibracionPared({
+      distancia: parseFloat($("#distanciaPared")?.value),
+      esquinas: calPared.esquinas.length,
+      tieneEscala: !!movil.cal?.ok
+    }) : null;
+    movil.aplicarModoPared(appModo === "pared", texto);
+  }
+  async function cuadroPresentado() {
+    if (typeof video.requestVideoFrameCallback !== "function") return;
+    await new Promise((resolve) => {
+      const tope = setTimeout(resolve, 500);
+      video.requestVideoFrameCallback(() => {
+        clearTimeout(tope);
+        resolve();
+      });
+    });
+  }
+  function cuadroEnNegro(W, H) {
+    const px2 = ctx.getImageData(Math.floor(W / 2), Math.min(H - 1, Math.floor(H * 0.28)), 1, 1).data;
+    return px2[0] + px2[1] + px2[2] < 12;
+  }
   async function mostrarCuadroPared(t = 0) {
     if (!video.videoWidth) return;
-    await seekVideo(t);
+    const quiereCero = !(t > 0);
+    const salto = quiereCero && video.duration > 0.05 ? Math.min(1 / 30, video.duration / 2) : t;
+    await seekVideo(salto);
+    await cuadroPresentado();
     const W = video.videoWidth, H = video.videoHeight;
     if (lienzo.width !== W || lienzo.height !== H) {
       lienzo.width = W;
       lienzo.height = H;
     }
     ctx.drawImage(video, 0, 0, W, H);
+    if (quiereCero && salto > 0 && !cuadroEnNegro(W, H)) {
+      const respaldo = ctx.getImageData(0, 0, W, H);
+      await seekVideo(0);
+      await cuadroPresentado();
+      ctx.drawImage(video, 0, 0, W, H);
+      if (cuadroEnNegro(W, H)) ctx.putImageData(respaldo, 0, 0);
+    } else if (cuadroEnNegro(W, H)) {
+      try {
+        const estilo = video.style.display;
+        video.style.display = "block";
+        video.style.position = "fixed";
+        video.style.left = "-4000px";
+        video.style.width = "8px";
+        video.style.height = "8px";
+        await Promise.race([video.play(), new Promise((r) => setTimeout(r, 800))]);
+        await cuadroPresentado();
+        video.pause();
+        video.style.display = estilo || "none";
+        ctx.drawImage(video, 0, 0, W, H);
+      } catch {
+      }
+    }
     dibujarMarcasPared(W, H);
   }
   function dibujarMarcasPared(W, H) {
@@ -3960,14 +4138,15 @@
     ctx.fillStyle = "#e2e8f0";
     ctx.fillText(txt, W - tw - 2 * k, H - 13 * k);
   }
-  function recalcularPared() {
+  function recalcularPared(cerrado = false) {
     if (!sesionPared) return;
     sesionPared.golpes = extraerGolpes(sesionPared.muestras, {
       alto: video.videoHeight || 0,
       distanciaM: sesionPared.distancia,
       mano: op.mano,
       homografia: sesionPared.H,
-      cmPorPx: movil.cal.ok ? movil.cal.cmPorPx : null
+      cmPorPx: movil.cal.ok ? movil.cal.cmPorPx : null,
+      cerrado
     });
   }
   function renderTableroPared(terminado) {
@@ -4007,7 +4186,9 @@
         hombroI: pose.hombroI,
         hombroD: pose.hombroD,
         nariz: pose.nariz,
-        tronco: pose.tronco
+        tronco: pose.tronco,
+        munecaI: pose.munecaI,
+        munecaD: pose.munecaD
       });
     }
     if (sesionPared.cuadro % 5 === 0) recalcularPared();
@@ -4042,6 +4223,7 @@
     sesionPared = null;
     modo = "video";
     marcandoPared = true;
+    plegarCalPared(false);
     window.__tenis.terminado = false;
     await mostrarCuadroPared(0);
     actualizarAvisoPared("Haz clic en las 4 esquinas de la pared: 1 arriba a la izquierda, 2 arriba a la derecha, 3 abajo a la derecha, 4 abajo a la izquierda.");
@@ -4058,7 +4240,8 @@
     calPared.esquinas = [{ x: 80, y: 30 }, { x: 560, y: 30 }, { x: 560, y: 220 }, { x: 80, y: 220 }];
     marcandoPared = false;
     await mostrarCuadroPared(0);
-    actualizarAvisoPared("Ejemplo sint\xE9tico: la pared ya est\xE1 marcada (el rect\xE1ngulo gris) y la distancia es 5 m. Pulsa Analizar, o borra las marcas y pon las tuyas.");
+    plegarCalPared(true);
+    actualizarAvisoPared("Ejemplo sint\xE9tico: la pared ya est\xE1 marcada (el rect\xE1ngulo gris) y la distancia es 5 m. Pulsa Analizar, o cambia las marcas.");
     actualizarBotonAnalizar();
   }
   async function analizarPared() {
@@ -4082,6 +4265,7 @@
     }
     sesionPared = { H, distancia, muestras: [], golpes: [], estela: [], cuadro: 0, total: 0 };
     marcandoPared = false;
+    plegarCalPared(true);
     renderTableroPared(false);
     await buclePared();
   }
@@ -4128,7 +4312,7 @@
         if (sesionPared.cuadro % 6 === 0) await new Promise((r3) => setTimeout(r3, 0));
       }
       if (gen !== generacion) return;
-      recalcularPared();
+      recalcularPared(true);
       renderTableroPared(true);
       const r = resumenPared(sesionPared.golpes);
       estado(`Listo: ${r.golpes} golpe(s) contra la pared. Las velocidades son una estimaci\xF3n de la c\xE1mara.`);
@@ -4163,6 +4347,7 @@
       marcandoPared = false;
       await mostrarCuadroPared(0);
       actualizarAvisoPared("Esquinas tomadas de la direcci\xF3n. Revisa el cuadril\xE1tero y pulsa Analizar.");
+      plegarCalPared(true);
     }
     actualizarBotonAnalizar();
     if (q.get("auto") === "1") await analizarPared();
@@ -4406,13 +4591,19 @@
     }
     calPared.esquinas = [];
     marcandoPared = true;
+    plegarCalPared(false);
     actualizarBotonAnalizar();
     mostrarCuadroPared(video.currentTime || 0);
     actualizarAvisoPared("Clic 1 de 4: esquina de arriba a la izquierda de la pared.");
   };
+  $("#btnEditarPared").onclick = () => {
+    plegarCalPared(false);
+    actualizarAvisoPared("Puedes cambiar la distancia o volver a marcar las 4 esquinas. Al terminar, pulsa Analizar.");
+  };
   $("#btnBorrarEsquinas").onclick = () => {
     calPared.esquinas = [];
     marcandoPared = true;
+    plegarCalPared(false);
     actualizarBotonAnalizar();
     if (video.videoWidth) mostrarCuadroPared(video.currentTime || 0);
     actualizarAvisoPared("Marcas borradas. Vuelve a hacer clic en las 4 esquinas.");
@@ -4420,7 +4611,10 @@
   $("#btnAnalizarPared").onclick = () => analizarPared().catch((e) => estado("Error: " + e.message));
   $("#btnEjemploPared").onclick = () => cargarEjemploPared().catch((e) => estado("Error: " + e.message));
   $("#btnGuiaPared").onclick = () => document.querySelector('.pestanas button[data-p="pGuia"]')?.click();
-  $("#distanciaPared").oninput = actualizarBotonAnalizar;
+  $("#distanciaPared").oninput = () => {
+    actualizarBotonAnalizar();
+    if ($("#calPared")?.classList.contains("plegada")) plegarCalPared(true);
+  };
   lienzo.addEventListener("click", (ev) => {
     if (appModo !== "pared" || !marcandoPared || analisisPared || corriendo || !video.videoWidth) return;
     if (movil.marcando) return;
@@ -4431,6 +4625,7 @@
       marcandoPared = false;
       const H = homografiaDesdeEsquinas(calPared.esquinas);
       actualizarAvisoPared(H ? "Pared marcada. Si el cuadril\xE1tero amarillo coincide con la pared, pulsa Analizar." : "Esas marcas se cruzan o quedan muy juntas. B\xF3rralas y m\xE1rcalas otra vez, en orden.");
+      if (H) plegarCalPared(true);
     } else actualizarAvisoPared(`Esquina ${calPared.esquinas.length} de 4. Siguiente: ${ORDEN_ESQUINAS[calPared.esquinas.length]}.`);
     actualizarBotonAnalizar();
   });

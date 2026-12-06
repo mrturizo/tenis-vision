@@ -216,9 +216,12 @@ function tipoPorMano(mano, aLaDerecha) {
  * Derecha o revés según el lado de la pelota respecto al centro de los hombros.
  * Con la cámara detrás del jugador (la nariz más lejos que los hombros), la derecha
  * de la imagen es la derecha del jugador. Si mira a la cámara, se invierte.
- * En vista de lado puro (hombros muy juntos) el lado no es fiable.
+ * De perfil, los hombros se montan y decide la muñeca de la raqueta. Si las dos
+ * muñecas van juntas del lado del revés, es un revés a dos manos.
  */
-export function clasificarLado({ xPelota, hombroI, hombroD, nariz = null, mano = "diestro", tronco = null } = {}) {
+export function clasificarLado({
+  xPelota, hombroI, hombroD, nariz = null, mano = "diestro", tronco = null, munecaD = null, munecaI = null,
+} = {}) {
   if (!hombroI || !hombroD || !Number.isFinite(xPelota) || !Number.isFinite(hombroI.x) || !Number.isFinite(hombroD.x))
     return { tipo: "indeterminado", fiable: false, miraACamara: false };
   const medio = (hombroI.x + hombroD.x) / 2;
@@ -232,11 +235,37 @@ export function clasificarLado({ xPelota, hombroI, hombroD, nariz = null, mano =
   }
   let delta = xPelota - medio;
   if (miraACamara) delta = -delta;
+  // 0,22 y no 0,35: un hombro un poco girado, con la cámara detrás, no es un perfil.
+  // En perfil de verdad la muñeca manda; si no, manda el lado de la pelota.
+  const deLado = tronco != null && tronco > 0 && ancho < 0.22 * tronco;
+  // Revés a dos manos: las dos muñecas quedan juntas y del lado del revés.
+  // Juntas del lado de la derecha es la mano libre en la garganta, no un revés.
+  if (munecaD && munecaI && Number.isFinite(munecaD.x) && Number.isFinite(munecaI.x) && tronco > 0) {
+    const sep = Math.hypot(munecaD.x - munecaI.x, (munecaD.y || 0) - (munecaI.y || 0));
+    let centro = (munecaD.x + munecaI.x) / 2 - medio;
+    if (miraACamara) centro = -centro;
+    const delLadoReves = mano === "zurdo" ? centro > 0 : centro < 0;
+    if (sep > 6 && sep < tronco * 0.48 && delLadoReves && Math.abs(centro) >= 10) {
+      return { tipo: "reves", fiable: true, miraACamara };
+    }
+  }
+  // De lado los hombros se montan y el centro queda mal. La muñeca de la raqueta
+  // sigue en el lado del swing; la pelota, en cambio, ya puede haber cruzado.
+  const muneca = mano === "zurdo" ? munecaI : munecaD;
+  let conMuneca = false;
+  if (muneca && Number.isFinite(muneca.x)) {
+    let dw = muneca.x - medio;
+    if (miraACamara) dw = -dw;
+    const clara = Math.abs(dw) >= (deLado ? 12 : ancho * 0.18);
+    if (deLado && clara) { delta = dw; conMuneca = true; }
+    else if (!deLado && clara && Math.abs(dw) > Math.abs(delta)) { delta = dw; conMuneca = true; }
+  }
+  if (deLado && !conMuneca) return { tipo: "indeterminado", fiable: false, miraACamara };
   const margen = Math.max(ancho * 0.08, 1e-6);
   if (Math.abs(delta) <= margen) return { tipo: "indeterminado", fiable: false, miraACamara };
   const tipo = tipoPorMano(mano, delta > 0);
-  const deLado = tronco != null && tronco > 0 && ancho < 0.35 * tronco;
-  return { tipo, fiable: tipo !== "indeterminado" && !deLado, miraACamara };
+  const fiable = tipo !== "indeterminado" && (!deLado || conMuneca);
+  return { tipo, fiable, miraACamara };
 }
 
 /**
@@ -263,38 +292,27 @@ export function velocidadSalida({
   return { kmh: ms * 3.6, ms, caminoM, dt, dImagenM };
 }
 
-function mediana3(a) {
+function mediana3(a, tiempos = null) {
   const o = a.slice();
   for (let i = 1; i < a.length - 1; i++) {
+    // Un hueco largo no es un vecino: si no, la mediana borra el pico real
+    // que queda justo antes de que la pelota se pierda un momento.
+    if (tiempos && (tiempos[i] - tiempos[i - 1] > 0.2 || tiempos[i + 1] - tiempos[i] > 0.2)) continue;
     const t = [a[i - 1], a[i], a[i + 1]].sort((x, y) => x - y);
     o[i] = t[1];
   }
   return o;
 }
 
-function localesMax(score, ok) {
-  const out = [];
-  const n = score.length;
-  let i = 0;
-  while (i < n) {
-    let j = i;
-    while (j + 1 < n && score[j + 1] === score[i]) j++;
-    const prev = i === 0 ? -Infinity : score[i - 1];
-    const next = j === n - 1 ? -Infinity : score[j + 1];
-    if (score[i] > prev && score[i] > next && ok(j)) out.push(j);
-    i = j + 1;
-  }
-  return out;
-}
-
 /**
- * Golpes de ida: un contacto con la raqueta (pelota grande y baja) seguido de un
- * impacto en la pared (pelota pequeña y alta). La alternancia es estricta: no se
- * usa el rebote horizontal de la velocidad. Un zigzag a tamaño constante no cuenta.
+ * Golpes de ida. Con la cámara detrás del jugador la pared queda arriba: el contacto
+ * es el punto bajo (pelota grande) y el impacto es la cima de esa subida, ya sobre
+ * la pared y más chica. Una caja enorme no fija la escala, y una pareja que baja
+ * es el regreso, no el golpe. Un zigzag a tamaño constante no cuenta.
  */
 export function extraerGolpes(muestras, {
   alto = 0, distanciaM = 0, mano = "diestro", homografia = null,
-  minVuelo = 0.08, maxVuelo = 1.5, caidaTamano = 0.85, cmPorPx = null,
+  minVuelo = 0.2, maxVuelo = 1.5, caidaTamano = 0.85, cmPorPx = null, cerrado = false,
 } = {}) {
   const crudas = (muestras || [])
     .filter((m) => m && Number.isFinite(m.t) && Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.tam) && m.tam > 0)
@@ -302,62 +320,113 @@ export function extraerGolpes(muestras, {
     .sort((a, b) => a.t - b.t);
   if (crudas.length < 4) return [];
   const tamS = mediana3(crudas.map((m) => m.tam));
-  const yS = mediana3(crudas.map((m) => m.y));
-  const maxTam = Math.max(...tamS);
-  const minTam = Math.min(...tamS);
+  const yS = mediana3(crudas.map((m) => m.y), crudas.map((m) => m.t));
+  const orden = tamS.slice().sort((a, b) => a - b);
+  const p90 = orden[Math.min(orden.length - 1, Math.floor(orden.length * 0.9))];
+  const tamR = tamS.map((t) => Math.min(t, p90));
+  const maxTam = Math.max(...tamR);
+  const minTam = Math.min(...tamR);
   if (!(maxTam > minTam * 1.25)) return [];
-  const Himg = alto > 0 ? alto : Math.max(...yS, 1);
-  const sR = tamS.map((tam, i) => tam / maxTam + 0.35 * (yS[i] / Himg));
-  const sP = tamS.map((tam, i) => (1 - tam / maxTam) + 0.35 * (1 - yS[i] / Himg));
-  const raquetas = localesMax(sR, (i) => tamS[i] >= maxTam * 0.6);
-  const paredes = localesMax(sP, (i) => tamS[i] <= maxTam * 0.8);
-  const eventos = [
-    ...raquetas.map((i) => ({ i, clase: "raqueta" })),
-    ...paredes.map((i) => ({ i, clase: "pared" })),
-  ].sort((a, b) => a.i - b.i || (a.clase === "raqueta" ? -1 : 1));
-
+  const subidaMin = Math.max(18, (alto > 0 ? alto : 0) * 0.05);
+  const n = crudas.length;
   const golpes = [];
-  let esperando = "raqueta";
-  let abierto = null;
-  for (const e of eventos) {
-    if (e.clase === "raqueta" && esperando === "raqueta") {
-      abierto = e; esperando = "pared";
-    } else if (e.clase === "raqueta" && esperando === "pared") {
-      if (!abierto || sR[e.i] > sR[abierto.i]) abierto = e;
-    } else if (e.clase === "pared" && esperando === "pared" && abierto) {
-      const a = crudas[abierto.i], b = crudas[e.i];
-      const dt = b.t - a.t;
-      if (dt < minVuelo) continue;
-      if (dt > maxVuelo) { esperando = "raqueta"; abierto = null; continue; }
-      if (!(tamS[e.i] < tamS[abierto.i] * caidaTamano)) continue;
-      if (homografia && !dentroDePared(aplicarHomografia(homografia, b.x, b.y), 0.2)) continue;
-      const lado = clasificarLado({
-        xPelota: a.x, hombroI: a.hombroI, hombroD: a.hombroD, nariz: a.nariz, mano, tronco: a.tronco,
-      });
-      const vel = velocidadSalida({
-        distanciaM, t0: a.t, t1: b.t, x0: a.x, y0: a.y, x1: b.x, y1: b.y, tam0: a.tam, tam1: b.tam, cmPorPx,
-      });
-      // Un salto de la pelota a otro punto del cuadro, en poco tiempo, pasa de 180 km/h
-      // con esta fórmula. En la pared eso es un fallo del seguimiento, no un golpe.
-      if (!(vel.kmh <= 180)) continue;
-      const uv = homografia ? aplicarHomografia(homografia, b.x, b.y) : null;
-      golpes.push({
-        numero: golpes.length + 1,
-        tipo: lado.tipo,
-        fiableLado: lado.fiable,
-        tContacto: a.t,
-        tImpacto: b.t,
-        frameContacto: a.frame ?? null,
-        frameImpacto: b.frame ?? null,
-        xContacto: a.x, yContacto: a.y, tamContacto: a.tam,
-        xImpacto: b.x, yImpacto: b.y, tamImpacto: b.tam,
-        velocidadKmh: vel.kmh,
-        impacto: uv,
-        dentro: dentroDePared(uv, 0.08),
-      });
-      esperando = "raqueta";
-      abierto = null;
+  let ultimoT = -Infinity;
+  let ultimoY = -Infinity;
+
+  for (let i = 0; i < n; i++) {
+    const prev = i === 0 ? -Infinity : yS[i - 1];
+    const next = i === n - 1 ? -Infinity : yS[i + 1];
+    if (!(yS[i] >= prev && yS[i] >= next)) continue;
+    if (!(tamR[i] >= maxTam * 0.28)) continue;
+    if (!(yS[i] > ultimoY + 8) || !(crudas[i].t > ultimoT)) continue;
+    let c = i;
+    while (c + 1 < n && yS[c + 1] === yS[c] && tamR[c + 1] >= maxTam * 0.28) c++;
+    // Un blip al final de la subida no es el contacto: se retrocede hasta el
+    // punto bajo de esa misma fase, como mucho 0,8 s.
+    let c0 = c;
+    while (
+      c0 > 0
+      && crudas[c].t - crudas[c0 - 1].t <= 0.8
+      && crudas[c0 - 1].t > ultimoT
+      && yS[c0 - 1] >= yS[c] - 20
+    ) c0--;
+    const contacto = crudas[c0];
+    let pico = c0;
+    let cerro = false;
+    const caida = Math.max(12, subidaMin * 0.45);
+    for (let j = c0 + 1; j < n && crudas[j].t - contacto.t <= maxVuelo; j++) {
+      if (yS[j] < yS[pico]) pico = j;
+      else if (yS[j] > yS[pico] + caida && crudas[j].t - crudas[pico].t > 0.04) { cerro = true; break; }
     }
+    if (pico === c0) { i = c; continue; }
+    // Mientras la pelota sigue subiendo, el último cuadro parece el impacto y la
+    // velocidad baja en cada recálculo (la misma distancia, más tiempo). Solo se
+    // cierra al verla bajar, o al terminar el video si nunca volvió.
+    if (!cerro && !cerrado) { i = c; continue; }
+    // La cima no puede llegar de un teletransporte de un cuadro: eso es el
+    // seguidor saltando a otro objeto, no la pelota subiendo a la pared.
+    let teletransporte = false;
+    for (let j = c0 + 1; j <= pico; j++) {
+      const paso = Math.hypot(crudas[j].x - crudas[j - 1].x, crudas[j].y - crudas[j - 1].y);
+      const dtPaso = crudas[j].t - crudas[j - 1].t;
+      if (paso > 160 && dtPaso <= 0.12 && yS[j] <= yS[pico] + 4) teletransporte = true;
+    }
+    if (teletransporte) { i = c; continue; }
+    const impacto = crudas[pico];
+    const dt = impacto.t - contacto.t;
+    if (dt < minVuelo || dt > maxVuelo) { i = c; continue; }
+    if (!(yS[pico] < yS[c0] - subidaMin)) { i = c; continue; }
+    // El tamaño aparente es ruidoso y no siempre encoge. Una caja de impacto entre
+    // las más grandes está cerca de la cámara: es el brazo, no la pared.
+    if (tamR[pico] > maxTam * 0.92) { i = c; continue; }
+    const uv = homografia ? aplicarHomografia(homografia, impacto.x, impacto.y) : null;
+    // v cerca de 1 es el borde de abajo, donde el cuerpo tapa la pared. El impacto va en la cara.
+    if (homografia && (!dentroDePared(uv, 0.08) || uv.v > 0.92)) { i = c; continue; }
+    let poseM = contacto;
+    for (let k = 0; k <= c; k++) {
+      const m = crudas[k];
+      if (m.t <= ultimoT || m.t < contacto.t - 0.45 || m.t > contacto.t) continue;
+      if ((m.y ?? 0) >= (poseM.y ?? 0)) poseM = m;
+    }
+    // El cuadro más bajo a veces pierde una muñeca. El lado mira un vecino
+    // inmediato que sí tenga las dos, si existe.
+    let poseLado = poseM;
+    if (!(poseM.munecaD && poseM.munecaI)) {
+      for (let k = 0; k < n; k++) {
+        const m = crudas[k];
+        if (Math.abs(m.t - poseM.t) > 0.12) continue;
+        if (m.munecaD && m.munecaI) { poseLado = m; break; }
+      }
+    }
+    const lado = clasificarLado({
+      xPelota: poseLado.x, hombroI: poseLado.hombroI, hombroD: poseLado.hombroD, nariz: poseLado.nariz,
+      mano, tronco: poseLado.tronco, munecaD: poseLado.munecaD, munecaI: poseLado.munecaI,
+    });
+    const vel = velocidadSalida({
+      distanciaM, t0: poseM.t, t1: impacto.t,
+      x0: poseM.x, y0: poseM.y, x1: impacto.x, y1: impacto.y,
+      tam0: poseM.tam, tam1: impacto.tam, cmPorPx,
+    });
+    // Un salto de la pelota a otro punto del cuadro, en poco tiempo, pasa de 180 km/h
+    // con esta fórmula. En la pared eso es un fallo del seguimiento, no un golpe.
+    if (!(vel.kmh <= 180)) { i = c; continue; }
+    golpes.push({
+      numero: golpes.length + 1,
+      tipo: lado.tipo,
+      fiableLado: lado.fiable,
+      tContacto: poseM.t,
+      tImpacto: impacto.t,
+      frameContacto: poseM.frame ?? null,
+      frameImpacto: impacto.frame ?? null,
+      xContacto: poseM.x, yContacto: poseM.y, tamContacto: poseM.tam,
+      xImpacto: impacto.x, yImpacto: impacto.y, tamImpacto: impacto.tam,
+      velocidadKmh: vel.kmh,
+      impacto: uv,
+      dentro: dentroDePared(uv, 0.08),
+    });
+    ultimoT = impacto.t;
+    ultimoY = impacto.y;
+    i = pico;
   }
   return golpes;
 }
@@ -381,6 +450,20 @@ export function resumenPared(golpes) {
     promedioDerecha: media(de("derecha")),
     promedioReves: media(de("reves")),
   };
+}
+
+/**
+ * Texto del chip de la vista celular en el modo pared. Sin escala de raqueta no hay
+ * chip: «sin calibrar» es de la raqueta, y aquí no aplica. Con escala, el chip dice
+ * cómo va la pared (metros y esquinas), no el largo de la raqueta.
+ */
+export function textoCalibracionPared({ distancia = null, esquinas = 0, tieneEscala = false } = {}) {
+  if (!tieneEscala) return null;
+  const metros = Number.isFinite(distancia) && distancia > 0
+    ? `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 1 }).format(distancia)} m`
+    : "sin distancia";
+  const marcas = esquinas === 4 ? "4 esquinas" : `${esquinas} de 4 esquinas`;
+  return `pared · ${metros} · ${marcas}`;
 }
 
 /** Azul lento → verde → amarillo → naranja → rojo. Umbrales fijos en km/h. */
@@ -488,11 +571,12 @@ export function dibujarMapaImpactos(canvas, golpes) {
   }
 }
 
-/** Hombros y nariz en píxeles, a partir de la pose normalizada. */
+/** Hombros, muñecas y nariz en píxeles, a partir de la pose normalizada. */
 export function poseEnPixeles(pose, W, H) {
-  if (!pose) return { hombroI: null, hombroD: null, nariz: null, tronco: null };
+  if (!pose) return { hombroI: null, hombroD: null, munecaI: null, munecaD: null, nariz: null, tronco: null };
   const P = (i) => (pose[i] ? { x: pose[i].x * W, y: pose[i].y * H, z: pose[i].z ?? 0, visibility: pose[i].visibility ?? 1 } : null);
   const hombroI = P(L.hombroI), hombroD = P(L.hombroD), nariz = P(L.nariz);
+  const munecaI = P(L.munecaI), munecaD = P(L.munecaD);
   const caderaI = P(L.caderaI), caderaD = P(L.caderaD);
   let tronco = null;
   if (hombroI && hombroD && caderaI && caderaD) {
@@ -504,6 +588,8 @@ export function poseEnPixeles(pose, W, H) {
   return {
     hombroI: visible(hombroI) ? hombroI : null,
     hombroD: visible(hombroD) ? hombroD : null,
+    munecaI: visible(munecaI) ? munecaI : null,
+    munecaD: visible(munecaD) ? munecaD : null,
     nariz: visible(nariz) ? nariz : null,
     tronco,
   };

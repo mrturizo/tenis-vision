@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   areaAbsoluta, homografiaDesdeEsquinas, aplicarHomografia, dentroDePared, enEscenaPared,
   SupresorEstatico, SeguidorPelotaPared, clasificarLado, velocidadSalida, extraerGolpes, resumenPared,
-  htmlTablero, colorVelocidad,
+  htmlTablero, colorVelocidad, textoCalibracionPared,
 } from "../src/pared.js";
 
 const cerca = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} ≉ ${b}`);
@@ -121,6 +121,43 @@ test("lado: zurdo invierte, y mirar a la cámara también", () => {
   assert.equal(ruido.tipo, "derecha");
 });
 
+test("lado: de perfil, la muñeca de la raqueta decide y sin muñeca no se inventa el lado", () => {
+  const deLado = {
+    mano: "diestro", tronco: 160,
+    hombroI: { x: 300, y: 160, z: 0 }, hombroD: { x: 312, y: 150, z: 0 },
+    nariz: { x: 306, y: 140, z: 0.4 },
+  };
+  // La pelota ya cruzó a la derecha, pero la muñeca sigue a la izquierda: es revés.
+  const reves = clasificarLado({ ...deLado, xPelota: 420, munecaD: { x: 250, y: 200 } });
+  assert.equal(reves.tipo, "reves");
+  assert.equal(reves.fiable, true);
+  const sin = clasificarLado({ ...deLado, xPelota: 420 });
+  assert.equal(sin.tipo, "indeterminado");
+  assert.equal(sin.fiable, false);
+});
+
+test("lado: las dos manos juntas del lado del revés son un revés a dos manos", () => {
+  const base = {
+    mano: "diestro", tronco: 160, xPelota: 420,
+    hombroI: { x: 280, y: 160, z: -0.2 }, hombroD: { x: 400, y: 160, z: -0.2 },
+    nariz: { x: 340, y: 130, z: 0.3 },
+  };
+  const reves = clasificarLado({
+    ...base,
+    munecaD: { x: 250, y: 210 },
+    munecaI: { x: 270, y: 205 },
+  });
+  assert.equal(reves.tipo, "reves");
+  assert.equal(reves.fiable, true);
+  // Manos juntas del lado de la derecha: la mano libre en la garganta no fuerza el revés.
+  const derecha = clasificarLado({
+    ...base, xPelota: 460,
+    munecaD: { x: 450, y: 210 },
+    munecaI: { x: 430, y: 205 },
+  });
+  assert.equal(derecha.tipo, "derecha");
+});
+
 test("lado: sobre el centro, o de lado puro, no es fiable", () => {
   const medio = clasificarLado({ ...hombrosDetras, mano: "diestro", xPelota: 340 });
   assert.equal(medio.tipo, "indeterminado"); assert.equal(medio.fiable, false);
@@ -215,6 +252,43 @@ test("escena: una pelota al lado de la pared no entra; delante de la pared, sí"
     homografia: H, jugador: { x: 155, y: 78 }, tronco: 30,
   }), true, "junto al cuerpo, aunque se salga un poco");
   assert.equal(enEscenaPared({ x: 180, y: 25 }, { homografia: null }), true);
+});
+
+test("contactos: a medio subir no hay golpe; al bajar, la velocidad ya no se recalcula", () => {
+  // El primer vuelo del clip sintético. Contarlo antes de que la pelota baje
+  // daba ~45 km/h y, un cuadro después, ~36: la misma distancia en más tiempo.
+  const H = homografiaDesdeEsquinas([{ x: 80, y: 30 }, { x: 560, y: 30 }, { x: 560, y: 220 }, { x: 80, y: 220 }]);
+  const opts = { alto: 360, distanciaM: 5, mano: "diestro", homografia: H };
+  const en = (i) => {
+    const sube = i < 16;
+    const u = sube ? i / 16 : (i - 16) / 10;
+    return {
+      t: i / 30,
+      x: sube ? 492 + (220 - 492) * u : 220 + (188 - 220) * u,
+      y: sube ? 296 + (100 - 296) * u : 100 + (308 - 100) * u,
+      tam: sube ? 36 + (10 - 36) * u : 10 + (36 - 10) * u,
+      ...hombrosDetras,
+    };
+  };
+  const aMedias = [];
+  for (let i = 0; i <= 12; i++) aMedias.push(en(i));
+  assert.equal(extraerGolpes(aMedias, opts).length, 0);
+  const completo = [];
+  for (let i = 0; i <= 22; i++) completo.push(en(i));
+  const golpes = extraerGolpes(completo, opts);
+  assert.equal(golpes.length, 1, JSON.stringify(golpes.map((g) => [g.tContacto, g.tImpacto, g.velocidadKmh])));
+  assert.ok(golpes[0].tImpacto >= 0.5, golpes[0].tImpacto);
+  assert.ok(golpes[0].velocidadKmh < 42, golpes[0].velocidadKmh);
+  const otraVez = extraerGolpes(completo, { ...opts, cerrado: true });
+  assert.equal(otraVez.length, 1);
+  cerca(otraVez[0].velocidadKmh, golpes[0].velocidadKmh);
+});
+
+test("chip: sin escala de raqueta no hay texto; con escala, dice la pared", () => {
+  assert.equal(textoCalibracionPared({ distancia: 5, esquinas: 4, tieneEscala: false }), null);
+  assert.equal(textoCalibracionPared({ distancia: 5, esquinas: 4, tieneEscala: true }), "pared · 5 m · 4 esquinas");
+  assert.match(textoCalibracionPared({ distancia: 0, esquinas: 1, tieneEscala: true }), /sin distancia/);
+  assert.match(textoCalibracionPared({ distancia: 6.5, esquinas: 2, tieneEscala: true }), /6,5 m · 2 de 4 esquinas/);
 });
 
 test("contactos: un impacto fuera de la pared, o demasiado rápido, no cuenta", () => {
