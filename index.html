@@ -77,6 +77,20 @@
     .escenario{ aspect-ratio:auto; min-height:200px; } #lienzo{ width:100%; height:auto; }
   }
   .controles.yt.web-off #ytEnlace, .controles.yt.web-off #ytBoton{ display:none; }
+  html[data-web="1"] .controles.yt.web-off { display:none; }
+  #panelYouTube { border-top:1px solid var(--borde); margin-top:10px; padding-top:10px; }
+  /* .controles es display:flex y, si no, tapa el atributo hidden */
+  #panelYouTube [hidden] { display:none !important; }
+  #ytWebEnlace { flex:1 1 240px; min-width:0; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:8px; padding:8px 10px; font-size:14px; }
+  .yt-uso { background:#1e293b; border-radius:8px; padding:8px 10px; font-size:13px; margin:0 0 8px; line-height:1.45; }
+  .yt-pasos { margin:6px 0 10px; padding-left:1.2rem; color:var(--suave); font-size:13px; line-height:1.45; }
+  .yt-pasos li { margin:0 0 4px; }
+  #ytWebTiempo { font-variant-numeric:tabular-nums; font-weight:700; min-width:7.5em; }
+  #ytWebTiempo.grabando { color:#fecaca; }
+  #ytWebLimite, #ytWebDesde, #ytWebHasta { width:72px; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:6px; padding:6px; }
+  #ytWebSinSoporte { line-height:1.45; white-space:pre-wrap; }
+  #ytWebFilaRecorte .fuente { flex:1 1 100%; margin:0; }
+  @media (max-width:640px){ #panelYouTube .controles > * { flex-basis:100%; } }
   @media (max-width:640px){
     main > section.caja:first-child{ display:flex; flex-direction:column; }
     main > section.caja:first-child > .escenario, main > section.caja:first-child > #contadores, main > section.caja:first-child > .vis{ order:-1; margin-bottom:8px; }
@@ -114,6 +128,41 @@
       <input id="ytEnlace" type="url" placeholder="Enlaces de YouTube/Instagram: solo en la versión de computador">
       <button id="ytBoton" disabled>▶ Analizar enlace</button>
       <div id="ytAviso" class="fuente"></div>
+    </div>
+    <div id="panelYouTube" hidden>
+      <h3>Video de YouTube <small>sin servidor: abres el video y compartes esa pestaña. No se descarga nada.</small></h3>
+      <p class="yt-uso" id="ytWebUso"></p>
+      <div class="controles">
+        <input id="ytWebEnlace" type="url" inputmode="url" autocomplete="off" placeholder="Pega un enlace: youtube.com/watch, youtu.be o shorts" aria-label="Enlace de YouTube">
+        <button type="button" id="ytWebAbrir" class="principal">▶ Abrir video</button>
+      </div>
+      <p class="fuente" id="ytWebEstadoEnlace"></p>
+      <ol class="yt-pasos" id="ytWebPasos">
+        <li>Pega el enlace y pulsa <b>Abrir video</b>. Se abre en otra pestaña, en el minuto del enlace si traía <b>t=</b>.</li>
+        <li>Pulsa <b>Compartir pestaña</b>. En el aviso del navegador elige la pestaña de YouTube, no esta.</li>
+        <li>En YouTube ponlo en <b>pantalla completa</b> o en <b>modo cine</b> y dale a reproducir.</li>
+        <li>Vuelve aquí: verás el esqueleto, los golpes y la pelota en vivo. <b>Iniciar</b> graba y <b>Detener</b> para.</li>
+        <li>Al detener, el clip se carga como un video de la galería: analízalo cuadro a cuadro, recórtalo y descárgalo.</li>
+      </ol>
+      <div class="controles" id="ytWebFilaCompartir">
+        <button type="button" id="ytWebCompartir">⧉ Compartir pestaña</button>
+        <label><input type="checkbox" id="ytWebAudio"> audio de la pestaña (opcional)</label>
+      </div>
+      <div id="ytWebSinSoporte" class="aviso" hidden></div>
+      <div class="controles" id="ytWebFilaGrabar">
+        <button type="button" id="ytWebIniciar" disabled>⏺ Iniciar</button>
+        <button type="button" id="ytWebDetener" disabled>⏹ Detener</button>
+        <label>Límite <input id="ytWebLimite" type="number" min="5" max="600" step="5" value="120" aria-label="Límite de grabación en segundos"> s</label>
+        <span id="ytWebTiempo" aria-live="polite">0:00 / 2:00</span>
+      </div>
+      <p class="aviso" id="ytWebProblema" hidden></p>
+      <div class="controles" id="ytWebFilaRecorte" hidden>
+        <label>Desde <input id="ytWebDesde" type="number" min="0" step="0.1" value="0" aria-label="Inicio del recorte en segundos"> s</label>
+        <label>Hasta <input id="ytWebHasta" type="number" min="0" step="0.1" value="0" aria-label="Fin del recorte en segundos"> s</label>
+        <button type="button" id="ytWebDescargar">⬇ Descargar clip</button>
+        <button type="button" id="ytWebRecortar">✂ Descargar recorte</button>
+        <p class="fuente">El recorte se vuelve a grabar a tiempo real: 30 s de clip tardan unos 30 s. «Descargar clip» baja la grabación entera.</p>
+      </div>
     </div>
     <div class="escenario"><canvas id="lienzo" width="1280" height="720"></canvas><div id="destello"></div></div>
     <video id="video" playsinline muted></video>
