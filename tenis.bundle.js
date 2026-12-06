@@ -1,7 +1,7 @@
 /* Tenis Visión — generado desde src/. No editar a mano. */
 (() => {
   // src/config.js
-  var VERSION = "0.7.0";
+  var VERSION = "0.8.0";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -2745,6 +2745,662 @@
     }
   };
 
+  // src/youtube.js
+  var AVISO_MOVIL_CORTO = "En el celular no se comparte una pesta\xF1a de YouTube. Graba la pantalla con la grabadora del sistema (iPhone: Centro de control. Android: ajustes r\xE1pidos) y \xE1brela con Video. O usa yt-dlp en un computador. Toca para cerrar.";
+  var AVISO_USO = "Solo para an\xE1lisis personal. Respeta los t\xE9rminos de YouTube y los derechos del contenido. Esta p\xE1gina no descarga el video ni usa un proxy: t\xFA lo reproduces en YouTube y compartes esa pesta\xF1a. No publiques el video ni el an\xE1lisis sin permiso.";
+  var DURACION_MAX_DEFECTO = 120;
+  var DURACION_MIN = 5;
+  var DURACION_MAX_TOPE = 600;
+  var UMBRAL_ANCHO = 960;
+  var UMBRAL_ALTO = 540;
+  var MIME_CANDIDATOS = ["video/webm;codecs=vp9", "video/webm;codecs=vp8"];
+  var ID_VIDEO = /^[A-Za-z0-9_-]{11}$/;
+  var HOSTS = /* @__PURE__ */ new Set(["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com"]);
+  function parsearTiempoYouTube(valor) {
+    if (valor == null) return null;
+    const s = String(valor).trim().toLowerCase().replace(/s$/, "");
+    if (!s) return null;
+    if (/^\d+$/.test(s)) return +s;
+    const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+))?$/.exec(s);
+    if (!m || m[0] !== s || !m[1] && !m[2] && !m[3]) return null;
+    return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0);
+  }
+  function hostYouTube(hostname) {
+    const host = String(hostname || "").replace(/^www\./, "").toLowerCase();
+    return HOSTS.has(host) || host.endsWith(".youtube.com");
+  }
+  function normalizarEnlaceYouTube(entrada) {
+    const bruto = String(entrada ?? "").trim();
+    if (!bruto) return { ok: false, error: "Pega un enlace de YouTube." };
+    let texto = bruto;
+    if (texto.startsWith("//")) texto = "https:" + texto;
+    else if (!/^[a-z][a-z0-9+.-]*:/i.test(texto)) texto = "https://" + texto;
+    let url;
+    try {
+      url = new URL(texto);
+    } catch {
+      return { ok: false, error: "Ese texto no es un enlace." };
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      return { ok: false, error: "El enlace tiene que empezar por https." };
+    if (!hostYouTube(url.hostname))
+      return { ok: false, error: "Solo se aceptan enlaces de YouTube (youtube.com/watch, youtu.be o shorts)." };
+    const partes = url.pathname.split("/").filter(Boolean);
+    const host = url.hostname.replace(/^www\./, "").toLowerCase();
+    let id = null;
+    if (host === "youtu.be") id = partes[0] || null;
+    else if (partes[0] === "shorts" || partes[0] === "embed" || partes[0] === "live" || partes[0] === "v") id = partes[1] || null;
+    else id = url.searchParams.get("v");
+    if (!id || !ID_VIDEO.test(id))
+      return { ok: false, error: "No encontr\xE9 el video en ese enlace. Usa uno de watch, youtu.be o shorts." };
+    const hash = new URLSearchParams(url.hash.replace(/^#/, ""));
+    const tRaw = [url.searchParams.get("t"), url.searchParams.get("start"), hash.get("t")].find((v) => v != null && String(v).trim() !== "") ?? null;
+    const leido = tRaw == null ? null : parsearTiempoYouTube(tRaw);
+    if (tRaw != null && leido == null)
+      return { ok: false, error: "No entend\xED el tiempo (t=). Usa segundos (90) o un valor como 1m30s." };
+    const segundos = leido > 0 ? leido : null;
+    const canon = segundos ? `https://www.youtube.com/watch?v=${id}&t=${segundos}s` : `https://www.youtube.com/watch?v=${id}`;
+    return { ok: true, id, segundos, url: canon };
+  }
+  function esMovil({ userAgent = "", maxTouchPoints = 0 } = {}) {
+    const ua = String(userAgent || "");
+    if (/Android|iPhone|iPad|iPod|Mobile|IEMobile|Opera Mini/i.test(ua)) return true;
+    if (/Macintosh/i.test(ua) && maxTouchPoints > 1) return true;
+    return false;
+  }
+  function soporteCompartirPesta\u00F1a({ getDisplayMedia, userAgent = "", maxTouchPoints = 0, seguro = true } = {}) {
+    if (esMovil({ userAgent, maxTouchPoints })) return { soportado: false, motivo: "movil" };
+    if (seguro === false) return { soportado: false, motivo: "inseguro" };
+    if (typeof getDisplayMedia !== "function") return { soportado: false, motivo: "sin-api" };
+    return { soportado: true, motivo: null };
+  }
+  function textoSinSoporte(motivo) {
+    if (motivo === "movil")
+      return "En el celular no se puede compartir una pesta\xF1a del navegador, as\xED que ese bot\xF3n no est\xE1.\n\n1. Graba la pantalla con la grabadora del sistema mientras ves el video. En iPhone o iPad: Centro de control \u2192 Grabaci\xF3n de pantalla. En Android: ajustes r\xE1pidos \u2192 Grabar pantalla. Despu\xE9s s\xFAbelo con \xABAnalizar video\xBB.\n2. Si el clip es tuyo o ya lo tienes descargado, \xE1brelo desde la galer\xEDa con \xABAnalizar video\xBB.\n3. En un computador, la versi\xF3n local con yt-dlp (iniciar_windows.bat) analiza el enlace sin este paso.";
+    if (motivo === "inseguro")
+      return "Compartir la pesta\xF1a solo funciona por https, o en localhost. \xC1brela desde GitHub Pages o con el servidor local.\n\nSi no puedes: graba la pantalla con la grabadora del sistema (iPhone o Android), sube ese archivo desde la galer\xEDa con \xABAnalizar video\xBB, o usa en un computador la versi\xF3n local con yt-dlp.";
+    return "Este navegador no puede compartir una pesta\xF1a (no tiene getDisplayMedia). \xC1brelo en Chrome o Edge de escritorio, actualizados.\n\nSi no puedes: graba la pantalla con la grabadora del sistema (iPhone o Android), sube ese archivo desde la galer\xEDa con \xABAnalizar video\xBB, o usa en un computador la versi\xF3n local con yt-dlp.";
+  }
+  function elegirMimeGrabacion(isTypeSupported) {
+    const admite = typeof isTypeSupported === "function" ? isTypeSupported : () => false;
+    for (const tipo of MIME_CANDIDATOS) if (admite(tipo)) return tipo;
+    return "";
+  }
+  function planGrabacion(hayAudio, isTypeSupported) {
+    const video2 = elegirMimeGrabacion(isTypeSupported);
+    if (!video2) return { ok: false, mime: "", sinAudio: true, error: "Este navegador no graba webm con vp9 ni con vp8." };
+    if (!hayAudio) return { ok: true, mime: video2, sinAudio: false, error: "" };
+    const admite = typeof isTypeSupported === "function" ? isTypeSupported : () => false;
+    const conAudio = video2.includes("vp9") ? "video/webm;codecs=vp9,opus" : "video/webm;codecs=vp8,opus";
+    if (admite(conAudio)) return { ok: true, mime: conAudio, sinAudio: false, error: "" };
+    return { ok: true, mime: video2, sinAudio: true, error: "" };
+  }
+  function opcionesDisplayMedia({ audio = false } = {}) {
+    return {
+      video: { displaySurface: "browser" },
+      audio: !!audio,
+      preferCurrentTab: false,
+      selfBrowserSurface: "exclude"
+    };
+  }
+  function explicarErrorCompartir(e) {
+    const n = e?.name || "";
+    if (n === "NotAllowedError" || n === "PermissionDeniedError" || n === "SecurityError")
+      return "Permiso denegado. El navegador no dej\xF3 compartir la pantalla, o cancelaste el aviso. Pulsa \xABCompartir pesta\xF1a\xBB y elige la pesta\xF1a de YouTube.";
+    if (n === "OverconstrainedError" || n === "NotFoundError")
+      return "No qued\xF3 seleccionada una pesta\xF1a. En el aviso del navegador elige la pesta\xF1a de YouTube, no una ventana ni toda la pantalla.";
+    if (n === "AbortError")
+      return "Se cancel\xF3 el compartir. Pulsa \xABCompartir pesta\xF1a\xBB otra vez y elige la pesta\xF1a de YouTube.";
+    if (n === "NotSupportedError" || n === "TypeError")
+      return "Este navegador no puede compartir una pesta\xF1a. Usa Chrome o Edge de escritorio, actualizados.";
+    if (n === "NotReadableError" || n === "InvalidStateError")
+      return "No se pudo leer la pesta\xF1a. Cierra otras grabaciones de pantalla e int\xE9ntalo de nuevo.";
+    return "No se pudo compartir la pesta\xF1a" + (n ? " (" + n + ")" : "") + ".";
+  }
+  function mensajeSuperficie(superficie) {
+    if (superficie === "monitor")
+      return "Est\xE1s compartiendo toda la pantalla, no la pesta\xF1a de YouTube. Det\xE9n el compartir y elige la pesta\xF1a del video.";
+    if (superficie === "window")
+      return "Est\xE1s compartiendo una ventana, no una pesta\xF1a. Det\xE9n el compartir y elige la pesta\xF1a de YouTube.";
+    return "La superficie compartida no es una pesta\xF1a del navegador. Elige la pesta\xF1a de YouTube.";
+  }
+  function mensajeResolucion(ancho, alto) {
+    return `La captura es de ${ancho}\xD7${alto}. Conviene al menos ${UMBRAL_ANCHO}\xD7${UMBRAL_ALTO} para ver la pelota y la raqueta: pon el video en pantalla completa o en modo cine y agranda la ventana.`;
+  }
+  function problemasDeCaptura({ displaySurface = "", width = 0, height = 0 } = {}) {
+    const lista = [];
+    if (displaySurface && displaySurface !== "browser") lista.push(mensajeSuperficie(displaySurface));
+    if (width > 0 && height > 0 && (width < UMBRAL_ANCHO || height < UMBRAL_ALTO)) lista.push(mensajeResolucion(width, height));
+    return lista;
+  }
+  function limiteDuracion(valor, defecto = DURACION_MAX_DEFECTO) {
+    if (valor === "" || valor == null) return defecto;
+    const n = Number(valor);
+    if (!Number.isFinite(n)) return defecto;
+    return Math.min(DURACION_MAX_TOPE, Math.max(DURACION_MIN, Math.round(n)));
+  }
+  function formatearTiempo(segundos) {
+    const s = Math.max(0, Math.floor(Number(segundos) || 0));
+    const m = Math.floor(s / 60);
+    return `${m}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function rangoRecorte(duracion, desde, hasta) {
+    const d = Number(duracion);
+    if (!Number.isFinite(d) || d <= 0) return { ok: false, error: "Todav\xEDa no se puede leer la duraci\xF3n del clip. Puedes descargar el clip completo." };
+    const a = Math.max(0, Number(desde) || 0);
+    const vacio = hasta === "" || hasta == null || typeof hasta === "number" && Number.isNaN(hasta);
+    const b = vacio ? d : Number(hasta);
+    if (!Number.isFinite(b)) return { ok: false, error: "El final del recorte no es un n\xFAmero." };
+    if (a >= d) return { ok: false, error: "El inicio queda fuera del clip." };
+    if (b <= a) return { ok: false, error: "El final tiene que ser posterior al inicio." };
+    return { ok: true, desde: +a.toFixed(3), hasta: +Math.min(b, d).toFixed(3) };
+  }
+  function nombreClip(fecha = /* @__PURE__ */ new Date()) {
+    const z = (n) => String(n).padStart(2, "0");
+    return `tenis_youtube_${fecha.getFullYear()}-${z(fecha.getMonth() + 1)}-${z(fecha.getDate())}_${z(fecha.getHours())}-${z(fecha.getMinutes())}-${z(fecha.getSeconds())}.webm`;
+  }
+  function esperarEvento(objetivo, nombre) {
+    return new Promise((res, rej) => {
+      const ok = () => {
+        objetivo.removeEventListener("error", mal);
+        res();
+      };
+      const mal = () => rej(new Error("formato de video no soportado"));
+      objetivo.addEventListener(nombre, ok, { once: true });
+      objetivo.addEventListener("error", mal, { once: true });
+    });
+  }
+  function medirDuracion(blob, doc = document) {
+    const url = URL.createObjectURL(blob);
+    const v = doc.createElement("video");
+    v.preload = "metadata";
+    v.muted = true;
+    const limpiar = () => {
+      v.removeAttribute("src");
+      v.load?.();
+      URL.revokeObjectURL(url);
+    };
+    return new Promise((resolve, reject) => {
+      const fin = (d) => {
+        clearTimeout(timer);
+        limpiar();
+        resolve(d);
+      };
+      const timer = setTimeout(() => fin(NaN), 8e3);
+      v.onerror = () => {
+        clearTimeout(timer);
+        limpiar();
+        reject(new Error("formato de video no soportado"));
+      };
+      v.onloadedmetadata = () => {
+        if (Number.isFinite(v.duration) && v.duration > 0) {
+          fin(v.duration);
+          return;
+        }
+        v.onseeked = () => fin(Number.isFinite(v.duration) ? v.duration : NaN);
+        try {
+          v.currentTime = 1e101;
+        } catch (e) {
+          clearTimeout(timer);
+          limpiar();
+          reject(e);
+        }
+      };
+      v.src = url;
+    });
+  }
+  async function recortarVideo(blob, desde, hasta, { mime, onProgreso, doc = document, Recorder = globalThis.MediaRecorder } = {}) {
+    const tipo = mime || elegirMimeGrabacion(Recorder?.isTypeSupported?.bind(Recorder));
+    if (!tipo || !Recorder) throw new Error("Este navegador no puede recortar a webm (vp9 ni vp8). Descarga el clip completo.");
+    const url = URL.createObjectURL(blob);
+    const v = doc.createElement("video");
+    v.muted = true;
+    v.playsInline = true;
+    v.src = url;
+    try {
+      await esperarEvento(v, "loadedmetadata");
+      let duracion = v.duration;
+      if (!Number.isFinite(duracion)) {
+        v.currentTime = 1e101;
+        await esperarEvento(v, "seeked");
+        duracion = v.duration;
+      }
+      const rango = rangoRecorte(duracion, desde, hasta);
+      if (!rango.ok) throw new Error(rango.error);
+      if (typeof v.captureStream !== "function") throw new Error("Este navegador no puede recortar el clip aqu\xED. Descarga el clip completo.");
+      v.currentTime = rango.desde;
+      await esperarEvento(v, "seeked");
+      const stream = v.captureStream();
+      const trozos2 = [];
+      const rec = new Recorder(stream, { mimeType: tipo, videoBitsPerSecond: 5e6 });
+      rec.ondataavailable = (e) => {
+        if (e.data?.size) trozos2.push(e.data);
+      };
+      const cerrado = new Promise((res, rej) => {
+        rec.onstop = res;
+        rec.onerror = () => rej(new Error("Fall\xF3 el recorte del clip."));
+      });
+      rec.start(200);
+      try {
+        await v.play();
+      } catch (e) {
+        if (rec.state !== "inactive") rec.stop();
+        throw e;
+      }
+      await new Promise((res) => {
+        const tick = () => {
+          onProgreso?.(v.currentTime, rango.hasta);
+          if (v.ended || v.currentTime >= rango.hasta - 0.04) {
+            v.pause();
+            res();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        tick();
+      });
+      if (rec.state !== "inactive") rec.stop();
+      await cerrado;
+      return new Blob(trozos2, { type: rec.mimeType || tipo });
+    } finally {
+      v.pause();
+      v.removeAttribute("src");
+      v.load?.();
+      URL.revokeObjectURL(url);
+    }
+  }
+  function descargarBlob(blob, nombre, doc) {
+    const url = URL.createObjectURL(blob);
+    const a = doc.createElement("a");
+    a.href = url;
+    a.download = nombre;
+    doc.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4e3);
+  }
+  function leerLimiteGuardado() {
+    try {
+      const raw = localStorage.getItem("tenisVision.ytLimite");
+      if (raw == null || raw === "") return DURACION_MAX_DEFECTO;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : DURACION_MAX_DEFECTO;
+    } catch {
+      return DURACION_MAX_DEFECTO;
+    }
+  }
+  function guardarLimite(n) {
+    try {
+      localStorage.setItem("tenisVision.ytLimite", String(n));
+    } catch {
+    }
+  }
+  function montarYouTubeWeb(deps, doc = document) {
+    const panel = doc.querySelector("#panelYouTube");
+    if (!panel || panel.dataset.listo === "1") return null;
+    panel.dataset.listo = "1";
+    const $2 = (s) => panel.querySelector(s) || doc.querySelector(s);
+    const entrada = $2("#ytWebEnlace");
+    const abrir = $2("#ytWebAbrir");
+    const estadoEnlace = $2("#ytWebEstadoEnlace");
+    const pasos = $2("#ytWebPasos");
+    const filaCompartir = $2("#ytWebFilaCompartir");
+    const btnCompartir = $2("#ytWebCompartir");
+    const audio = $2("#ytWebAudio");
+    const sinSoporte = $2("#ytWebSinSoporte");
+    const filaGrabar = $2("#ytWebFilaGrabar");
+    const btnIniciar = $2("#ytWebIniciar");
+    const btnDetener = $2("#ytWebDetener");
+    const limiteInput = $2("#ytWebLimite");
+    const tiempo = $2("#ytWebTiempo");
+    const problema = $2("#ytWebProblema");
+    const filaRecorte = $2("#ytWebFilaRecorte");
+    const desde = $2("#ytWebDesde");
+    const hasta = $2("#ytWebHasta");
+    const btnDescargar = $2("#ytWebDescargar");
+    const btnRecortar = $2("#ytWebRecortar");
+    const uso = $2("#ytWebUso");
+    if (uso) uso.textContent = AVISO_USO;
+    const nav = deps.navigator || globalThis.navigator;
+    const soporte = soporteCompartirPesta\u00F1a({
+      getDisplayMedia: nav?.mediaDevices?.getDisplayMedia,
+      userAgent: nav?.userAgent || "",
+      maxTouchPoints: nav?.maxTouchPoints || 0,
+      seguro: deps.seguro ?? globalThis.isSecureContext !== false
+    });
+    panel.hidden = false;
+    const Recorder = deps.MediaRecorder || globalThis.MediaRecorder;
+    const mimeBase = elegirMimeGrabacion(Recorder?.isTypeSupported?.bind(Recorder));
+    let streamActivo = null;
+    let grabador2 = null;
+    let trozos2 = [];
+    let grabando = false;
+    let cerrando = false;
+    let parando = false;
+    let temporizador = 0;
+    let ultimoBlob = null;
+    let ultimoNombre = "";
+    let ultimoDuracion = NaN;
+    let mimeUsado = "";
+    const pintarTiempo = (texto, activo) => {
+      if (!tiempo) return;
+      tiempo.textContent = texto;
+      tiempo.classList.toggle("grabando", !!activo);
+    };
+    const mostrarProblema = (texto) => {
+      if (!problema) return;
+      problema.textContent = texto || "";
+      problema.hidden = !texto;
+    };
+    const decir = (texto) => {
+      deps.estado?.(texto);
+      mostrarProblema("");
+    };
+    if (limiteInput) limiteInput.value = String(limiteDuracion(leerLimiteGuardado()));
+    const refrescarTope = () => {
+      const n = limiteDuracion(limiteInput.value);
+      if (!grabando) pintarTiempo(`0:00 / ${formatearTiempo(n)}`, false);
+    };
+    refrescarTope();
+    limiteInput.addEventListener("change", () => {
+      const n = limiteDuracion(limiteInput.value);
+      limiteInput.value = String(n);
+      guardarLimite(n);
+      refrescarTope();
+    });
+    function aplicarSoporte() {
+      const ok = soporte.soportado;
+      if (btnCompartir) btnCompartir.hidden = !ok;
+      if (filaCompartir) filaCompartir.hidden = !ok;
+      if (filaGrabar) filaGrabar.hidden = !ok;
+      if (pasos) pasos.hidden = !ok;
+      if (sinSoporte) {
+        sinSoporte.hidden = ok;
+        if (!ok) sinSoporte.textContent = textoSinSoporte(soporte.motivo);
+      }
+      if (ok && !mimeBase) mostrarProblema("Este navegador no graba webm con vp9 ni con vp8. Podr\xE1s ver el an\xE1lisis en vivo, pero no quedar\xE1 un clip.");
+    }
+    aplicarSoporte();
+    function pintarEnlace(texto) {
+      const r = normalizarEnlaceYouTube(texto);
+      if (!estadoEnlace) return r;
+      if (!String(texto || "").trim()) {
+        estadoEnlace.textContent = "";
+        return r;
+      }
+      estadoEnlace.textContent = r.ok ? r.segundos ? `Listo: se abre en ${formatearTiempo(r.segundos)} (${r.url}).` : `Listo: ${r.url}` : r.error;
+      return r;
+    }
+    entrada?.addEventListener("input", () => pintarEnlace(entrada.value));
+    entrada?.addEventListener("blur", () => {
+      const r = pintarEnlace(entrada.value);
+      if (r.ok) entrada.value = r.url;
+    });
+    entrada?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") abrirVideo();
+    });
+    function abrirVideo() {
+      const r = pintarEnlace(entrada?.value);
+      if (!r.ok) {
+        mostrarProblema(r.error);
+        deps.estado?.("\u26A0 " + r.error);
+        return;
+      }
+      if (entrada) entrada.value = r.url;
+      const abrirVentana = deps.abrirVentana || ((url) => globalThis.open(url, "_blank", "noopener,noreferrer"));
+      const ventana = abrirVentana(r.url);
+      if (!ventana) {
+        const msg = "El navegador bloque\xF3 la pesta\xF1a nueva. Permite las ventanas emergentes, o copia el enlace ya normalizado y \xE1brelo t\xFA.";
+        mostrarProblema(msg);
+        deps.estado?.("\u26A0 " + msg);
+        return;
+      }
+      decir(soporte.soportado ? "Video abierto en otra pesta\xF1a. Ponlo en pantalla completa o en modo cine, dale a reproducir y vuelve para pulsar \xABCompartir pesta\xF1a\xBB." : "Video abierto en otra pesta\xF1a. En este equipo no se puede compartir la pesta\xF1a: usa una de las alternativas de abajo.");
+    }
+    abrir?.addEventListener("click", abrirVideo);
+    function actualizarBotones() {
+      const vivo = !!(streamActivo && streamActivo.getVideoTracks().some((t) => t.readyState === "live"));
+      if (btnIniciar) btnIniciar.disabled = !vivo || grabando || !mimeBase;
+      if (btnDetener) btnDetener.disabled = !grabando;
+      if (limiteInput) limiteInput.disabled = grabando;
+      if (btnCompartir) {
+        btnCompartir.disabled = grabando;
+        btnCompartir.textContent = vivo && !grabando ? "Dejar de compartir" : "\u29C9 Compartir pesta\xF1a";
+      }
+    }
+    async function obtenerStream(conAudio) {
+      const gdm = deps.getDisplayMedia || nav.mediaDevices.getDisplayMedia.bind(nav.mediaDevices);
+      const intentos = [
+        opcionesDisplayMedia({ audio: conAudio }),
+        { video: { displaySurface: "browser" }, audio: !!conAudio, preferCurrentTab: false },
+        { video: true, audio: !!conAudio, preferCurrentTab: false }
+      ];
+      let ultimo;
+      for (let i = 0; i < intentos.length; i++) {
+        try {
+          return await gdm(intentos[i]);
+        } catch (e) {
+          ultimo = e;
+          const n = e?.name || "";
+          if (n === "NotAllowedError" || n === "AbortError" || n === "PermissionDeniedError" || n === "SecurityError") throw e;
+          const reintenta = n === "OverconstrainedError" || n === "NotSupportedError" || n === "TypeError" || n === "NotFoundError";
+          if (!reintenta || i === intentos.length - 1) throw e;
+        }
+      }
+      throw ultimo;
+    }
+    function soltarStream() {
+      clearInterval(temporizador);
+      if (streamActivo) streamActivo.getTracks().forEach((t) => t.stop());
+      streamActivo = null;
+      grabando = false;
+      actualizarBotones();
+    }
+    function alCortarPista() {
+      if (cerrando) return;
+      if (grabador2 && grabador2.state === "recording") {
+        deps.estado?.("Dejaste de compartir la pesta\xF1a. Guard\xE9 lo grabado hasta aqu\xED y lo cargo para analizarlo.");
+        mostrarProblema("Dejaste de compartir la pesta\xF1a (se cort\xF3 la captura). El clip grabado hasta ese momento se carga abajo.");
+        detenerGrabacion();
+        return;
+      }
+      cerrando = true;
+      soltarStream();
+      deps.alCortarSinClip?.();
+    }
+    async function compartir() {
+      if (streamActivo && streamActivo.getVideoTracks().some((t) => t.readyState === "live") && !grabando) {
+        cerrando = true;
+        soltarStream();
+        deps.alCortarSinClip?.();
+        return;
+      }
+      mostrarProblema("");
+      deps.estado?.("Elige la pesta\xF1a de YouTube en el aviso del navegador (no esta). Luego pon el video en pantalla completa o en modo cine.");
+      let stream;
+      try {
+        stream = await obtenerStream(!!audio?.checked);
+      } catch (e) {
+        const msg = explicarErrorCompartir(e);
+        mostrarProblema(msg);
+        deps.estado?.("\u26A0 " + msg);
+        api.ultimoError = e?.name || "error";
+        return;
+      }
+      if (!stream.getVideoTracks().length) {
+        stream.getTracks().forEach((t) => t.stop());
+        const msg = "La captura no trajo video. Vuelve a pulsar \xABCompartir pesta\xF1a\xBB y elige la pesta\xF1a de YouTube.";
+        mostrarProblema(msg);
+        deps.estado?.("\u26A0 " + msg);
+        return;
+      }
+      cerrando = false;
+      parando = false;
+      stream.getVideoTracks()[0].addEventListener("ended", alCortarPista);
+      streamActivo = stream;
+      let info = { width: 0, height: 0, displaySurface: stream.getVideoTracks()[0].getSettings?.().displaySurface || "" };
+      try {
+        info = { ...info, ...await deps.alIniciarStream(stream) };
+      } catch (e) {
+        cerrando = true;
+        soltarStream();
+        const msg = e?.message || "No se pudo empezar el an\xE1lisis de la pesta\xF1a.";
+        mostrarProblema(msg);
+        deps.estado?.("\u26A0 " + msg);
+        deps.soltar?.();
+        return;
+      }
+      if (cerrando) return;
+      const avisos = problemasDeCaptura(info);
+      actualizarBotones();
+      const resumen = `Pesta\xF1a compartida (${info.width || "?"}\xD7${info.height || "?"}). Pulsa \xABIniciar\xBB para grabar y \xABDetener\xBB para analizar el clip cuadro a cuadro.`;
+      deps.estado?.(avisos.length ? resumen + " " + avisos[0] : resumen);
+      mostrarProblema(avisos.join(" "));
+      api.ultimaCaptura = info;
+    }
+    btnCompartir?.addEventListener("click", () => {
+      compartir();
+    });
+    function detenerGrabacion() {
+      if (parando) return;
+      parando = true;
+      clearInterval(temporizador);
+      if (grabador2 && grabador2.state !== "inactive") {
+        try {
+          grabador2.stop();
+          return;
+        } catch {
+        }
+      }
+      parando = false;
+    }
+    function iniciarGrabacion() {
+      if (!streamActivo || grabando || !Recorder || !mimeBase) return;
+      const hayAudio = streamActivo.getAudioTracks().some((t) => t.readyState === "live");
+      const plan = planGrabacion(hayAudio, Recorder.isTypeSupported?.bind(Recorder));
+      if (!plan.ok) {
+        mostrarProblema(plan.error);
+        return;
+      }
+      trozos2 = [];
+      mimeUsado = plan.mime;
+      ultimoNombre = nombreClip();
+      const fuente = plan.sinAudio ? new MediaStream(streamActivo.getVideoTracks()) : streamActivo;
+      try {
+        grabador2 = new Recorder(fuente, { mimeType: plan.mime, videoBitsPerSecond: 5e6 });
+      } catch (e) {
+        mostrarProblema("No pude empezar a grabar (" + (e?.name || "error") + "). " + plan.error);
+        return;
+      }
+      grabador2.ondataavailable = (e) => {
+        if (e.data?.size) trozos2.push(e.data);
+      };
+      grabador2.onstop = async () => {
+        parando = true;
+        cerrando = true;
+        clearInterval(temporizador);
+        grabando = false;
+        const blob = new Blob(trozos2, { type: grabador2.mimeType || plan.mime });
+        ultimoBlob = blob;
+        api.blob = blob;
+        api.mime = grabador2.mimeType || plan.mime;
+        soltarStream();
+        if (blob.size < 64) {
+          mostrarProblema("La grabaci\xF3n sali\xF3 vac\xEDa. Comparte la pesta\xF1a con el video en reproducci\xF3n y pulsa \xABIniciar\xBB otra vez.");
+          deps.estado?.("\u26A0 La grabaci\xF3n sali\xF3 vac\xEDa.");
+          return;
+        }
+        try {
+          await deps.alTerminarGrabacion(blob, ultimoNombre);
+          let duracion = NaN;
+          try {
+            duracion = await medirDuracion(blob, doc);
+          } catch {
+            duracion = NaN;
+          }
+          ultimoDuracion = duracion;
+          if (filaRecorte) filaRecorte.hidden = false;
+          if (desde) desde.value = "0";
+          if (hasta && Number.isFinite(duracion)) hasta.value = duracion.toFixed(1);
+          pintarTiempo(`clip ${Number.isFinite(duracion) ? formatearTiempo(duracion) : "?"}`, false);
+          if (plan.sinAudio && hayAudio) mostrarProblema("El clip se guard\xF3 sin audio: este navegador no junta vp9/vp8 con opus.");
+        } catch (e) {
+          mostrarProblema("No pude cargar el clip grabado: " + (e?.message || e));
+          deps.estado?.("\u26A0 No pude cargar el clip grabado.");
+        }
+      };
+      grabador2.start(250);
+      grabando = true;
+      parando = false;
+      const limite = limiteDuracion(limiteInput.value);
+      const t0 = performance.now();
+      pintarTiempo(`0:00 / ${formatearTiempo(limite)}`, true);
+      temporizador = setInterval(() => {
+        const seg = (performance.now() - t0) / 1e3;
+        pintarTiempo(`${formatearTiempo(seg)} / ${formatearTiempo(limite)}`, true);
+        if (seg >= limite) {
+          deps.estado?.(`Llegu\xE9 al l\xEDmite de ${formatearTiempo(limite)}. Detengo y cargo el clip.`);
+          detenerGrabacion();
+        }
+      }, 250);
+      actualizarBotones();
+      deps.estado?.(`Grabando la pesta\xF1a (m\xE1ximo ${formatearTiempo(limite)}). \xABDetener\xBB carga el clip para analizarlo, recortarlo y descargarlo.`);
+    }
+    btnIniciar?.addEventListener("click", iniciarGrabacion);
+    btnDetener?.addEventListener("click", () => detenerGrabacion());
+    btnDescargar?.addEventListener("click", () => {
+      if (ultimoBlob) descargarBlob(ultimoBlob, ultimoNombre || nombreClip(), doc);
+    });
+    btnRecortar?.addEventListener("click", async () => {
+      if (!ultimoBlob) return;
+      const rango = rangoRecorte(ultimoDuracion, desde?.value, hasta?.value);
+      if (!rango.ok) {
+        mostrarProblema(rango.error);
+        return;
+      }
+      btnRecortar.disabled = true;
+      deps.pausar?.();
+      deps.estado?.(`Recortando ${formatearTiempo(rango.desde)}\u2013${formatearTiempo(rango.hasta)}. Va a tiempo real: un tramo de 30 s tarda unos 30 s.`);
+      try {
+        const recorte = await recortarVideo(ultimoBlob, rango.desde, rango.hasta, {
+          mime: mimeBase,
+          doc,
+          Recorder,
+          onProgreso: (t, fin) => deps.estado?.(`Recortando ${formatearTiempo(t)} / ${formatearTiempo(fin)}\u2026`)
+        });
+        const nombre = (ultimoNombre || "tenis_youtube.webm").replace(/\.webm$/i, "") + "_recorte.webm";
+        descargarBlob(recorte, nombre, doc);
+        deps.estado?.(`Recorte descargado (${(recorte.size / 1e6).toFixed(1)} MB).`);
+        mostrarProblema("");
+      } catch (e) {
+        mostrarProblema(e?.message || "No se pudo recortar el clip.");
+      } finally {
+        btnRecortar.disabled = false;
+      }
+    });
+    const previa = new URLSearchParams(globalThis.location?.search || "").get("yt");
+    if (previa && entrada) {
+      entrada.value = previa;
+      pintarEnlace(previa);
+    }
+    const api = {
+      soporte,
+      opciones: () => opcionesDisplayMedia({ audio: !!audio?.checked }),
+      get grabando() {
+        return grabando;
+      },
+      get mime() {
+        return mimeUsado;
+      },
+      blob: null,
+      ultimaCaptura: null,
+      ultimoError: null
+    };
+    if (deps.publicar) deps.publicar(api);
+    else if (globalThis.__tenis) globalThis.__tenis.youtubeWeb = api;
+    return api;
+  }
+
   // src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
@@ -2900,6 +3556,25 @@
       console.error(e);
     }
   }
+  async function usarPesta\u00F1a(stream) {
+    detener();
+    flujo = stream;
+    video.srcObject = stream;
+    video.removeAttribute("src");
+    video.muted = true;
+    video.loop = false;
+    await video.play();
+    await asegurarDetectores();
+    modo = "youtube";
+    reiniciarSesion("youtube: pesta\xF1a");
+    arrancarBucle();
+    $("#btnGrabar").disabled = true;
+    const pista = stream.getVideoTracks()[0];
+    const s = pista?.getSettings?.() || {};
+    const info = { width: video.videoWidth || s.width || 0, height: video.videoHeight || s.height || 0, displaySurface: s.displaySurface || "", frameRate: s.frameRate || 0 };
+    window.__tenis.pesta\u00F1a = info;
+    return info;
+  }
   async function listarCamaras(activa) {
     try {
       if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -2979,10 +3654,40 @@
   var servidor = null;
   async function revisarServidor() {
     if (WEB) {
-      $("#ytBoton").disabled = true;
-      $("#ytEnlace").disabled = true;
-      $("#ytAviso").innerHTML = "Los enlaces de YouTube o Instagram solo funcionan en la versi\xF3n de computador (zip con <b>iniciar_windows.bat</b>). Aqu\xED usa la c\xE1mara o \xABAnalizar video\xBB con un video de tu galer\xEDa.";
+      const fila = document.querySelector(".controles.yt");
+      if (fila) fila.hidden = true;
       window.__tenis.servidor = null;
+      montarYouTubeWeb({
+        estado,
+        alIniciarStream: usarPesta\u00F1a,
+        alTerminarGrabacion: async (blob, nombre) => {
+          await usarVideo(URL.createObjectURL(blob), nombre);
+          estado(`Clip de YouTube listo (${nombre}). M\xE1rcalo \xABcuadro a cuadro\xBB para analizarlo entero, o rec\xF3rtalo y desc\xE1rgalo en el panel de YouTube.`);
+        },
+        alCortarSinClip: () => {
+          detener();
+          estado("Dejaste de compartir la pesta\xF1a. Cuando el video de YouTube se est\xE9 reproduciendo, pulsa \xABCompartir pesta\xF1a\xBB otra vez.");
+        },
+        soltar: () => detener(),
+        pausar: () => {
+          if (!video.paused) video.pause();
+        },
+        publicar: (api) => {
+          window.__tenis.youtubeWeb = api;
+        }
+      });
+      const yt = window.__tenis.youtubeWeb;
+      if (yt && !yt.soporte.soportado && movil.activa) {
+        estado(AVISO_MOVIL_CORTO);
+        movil.avisar(AVISO_MOVIL_CORTO, true);
+        const aviso2 = movil.el.aviso;
+        aviso2.style.cursor = "pointer";
+        const cerrar = () => {
+          if (aviso2.textContent === AVISO_MOVIL_CORTO) aviso2.hidden = true;
+          aviso2.removeEventListener("click", cerrar);
+        };
+        aviso2.addEventListener("click", cerrar);
+      }
       return;
     }
     try {
@@ -3077,6 +3782,7 @@
         video.onseeked = r;
         video.currentTime = t;
       });
+      if (!Number.isFinite(video.duration) && t > 0.05 && video.currentTime < t - 0.05) break;
       procesarCuadro(t);
       if (stats.cuadros % 10 === 0) await new Promise((r) => setTimeout(r, 0));
     }
@@ -3187,7 +3893,7 @@
     stats.conPelotaSeguida = (stats.conPelotaSeguida ?? 0) + (det.pelota?.origen === "seguida" ? 1 : 0);
     const seg = (performance.now() - stats.inicio) / 1e3;
     stats.fps = stats.cuadros / Math.max(seg, 1e-3);
-    if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} \xB7 pose ${pct(stats.conPose)} \xB7 pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) \xB7 raqueta ${pct(stats.conRaqueta)} \xB7 rostro ${pct(stats.conRostro)} \xB7 ${modo === "camara" ? stats.fps.toFixed(0) + " fps \xB7 " : ""}${stats.origen} \xB7 pose ${stats.delegado} \xB7 objetos ${stats.delegadoObjetos || "CPU"} \xB7 v${VERSION}`;
+    if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} \xB7 pose ${pct(stats.conPose)} \xB7 pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) \xB7 raqueta ${pct(stats.conRaqueta)} \xB7 rostro ${pct(stats.conRostro)} \xB7 ${modo === "camara" || modo === "youtube" ? stats.fps.toFixed(0) + " fps \xB7 " : ""}${stats.origen} \xB7 pose ${stats.delegado} \xB7 objetos ${stats.delegadoObjetos || "CPU"} \xB7 v${VERSION}`;
   }
   function pintarTrazado(det) {
     const W = det.W, H = det.H, k = Math.max(0.55, W / 640);
@@ -3545,7 +4251,7 @@
     fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message));
   }
   if (q.get("camara")) usarCamara();
-  if (q.get("yt")) {
+  if (q.get("yt") && !WEB) {
     $("#ytEnlace").value = q.get("yt");
     const esperar = setInterval(() => {
       if (servidor) {

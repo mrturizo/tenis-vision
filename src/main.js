@@ -9,6 +9,7 @@ import { graficaLinea } from "./graficas.js";
 import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
 import { VistaMovil } from "./movil.js";
 import { VistaAnalisis, OPCIONES_ETIQUETA } from "./analisis.js";
+import { AVISO_MOVIL_CORTO, montarYouTubeWeb } from "./youtube.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -129,6 +130,21 @@ async function usarCamara() {
     estado("⚠ " + msg); window.__tenis.camara = { ok: false, error: e.name || e.message, mensaje: msg }; console.error(e);
   }
 }
+// Pestaña compartida (YouTube en la web): el mismo bucle que la cámara, con el reloj de pared.
+async function usarPestaña(stream) {
+  detener();
+  flujo = stream;
+  video.srcObject = stream; video.removeAttribute("src"); video.muted = true; video.loop = false;
+  await video.play();
+  await asegurarDetectores();
+  modo = "youtube"; reiniciarSesion("youtube: pestaña"); arrancarBucle();
+  $("#btnGrabar").disabled = true;
+  const pista = stream.getVideoTracks()[0];
+  const s = pista?.getSettings?.() || {};
+  const info = { width: video.videoWidth || s.width || 0, height: video.videoHeight || s.height || 0, displaySurface: s.displaySurface || "", frameRate: s.frameRate || 0 };
+  window.__tenis.pestaña = info;
+  return info;
+}
 async function listarCamaras(activa) {
   try {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -184,13 +200,40 @@ function alternarGrabacion() {
   $("#btnGrabar").textContent = "⏹ Detener 0 s";
 }
 
-// ---------- enlace de YouTube (requiere servidor.py) ----------
+// ---------- enlace de YouTube ----------
+// Web (data-web="1", GitHub Pages): abrir el enlace y compartir esa pestaña. No descarga nada.
+// Sin data-web (zip de computador): yt-dlp vía servidor.py. Ese camino no se toca.
 let servidor = null;
 async function revisarServidor() {
   if (WEB) {
-    $("#ytBoton").disabled = true; $("#ytEnlace").disabled = true;
-    $("#ytAviso").innerHTML = "Los enlaces de YouTube o Instagram solo funcionan en la versión de computador (zip con <b>iniciar_windows.bat</b>). Aquí usa la cámara o «Analizar video» con un video de tu galería.";
-    window.__tenis.servidor = null; return;
+    const fila = document.querySelector(".controles.yt");
+    if (fila) fila.hidden = true;
+    window.__tenis.servidor = null;
+    montarYouTubeWeb({
+      estado,
+      alIniciarStream: usarPestaña,
+      alTerminarGrabacion: async (blob, nombre) => {
+        await usarVideo(URL.createObjectURL(blob), nombre);
+        estado(`Clip de YouTube listo (${nombre}). Márcalo «cuadro a cuadro» para analizarlo entero, o recórtalo y descárgalo en el panel de YouTube.`);
+      },
+      alCortarSinClip: () => {
+        detener();
+        estado("Dejaste de compartir la pestaña. Cuando el video de YouTube se esté reproduciendo, pulsa «Compartir pestaña» otra vez.");
+      },
+      soltar: () => detener(),
+      pausar: () => { if (!video.paused) video.pause(); },
+      publicar: (api) => { window.__tenis.youtubeWeb = api; },
+    });
+    const yt = window.__tenis.youtubeWeb;
+    if (yt && !yt.soporte.soportado && movil.activa) {
+      estado(AVISO_MOVIL_CORTO);
+      movil.avisar(AVISO_MOVIL_CORTO, true);
+      const aviso = movil.el.aviso;
+      aviso.style.cursor = "pointer";
+      const cerrar = () => { if (aviso.textContent === AVISO_MOVIL_CORTO) aviso.hidden = true; aviso.removeEventListener("click", cerrar); };
+      aviso.addEventListener("click", cerrar);
+    }
+    return;
   }
   try {
     if (!location.protocol.startsWith("http")) throw new Error("file");
@@ -260,6 +303,8 @@ async function bucleCuadroACuadro() {
   video.pause();
   for (let t = 0; corriendo && gen === generacion && t < video.duration; t += paso) {
     await new Promise((r) => { video.onseeked = r; video.currentTime = t; });
+    // Un webm de MediaRecorder a veces no trae duración (Infinity) y el bucle no terminaría.
+    if (!Number.isFinite(video.duration) && t > 0.05 && video.currentTime < t - 0.05) break;
     procesarCuadro(t);
     if (stats.cuadros % 10 === 0) await new Promise((r) => setTimeout(r, 0));
   }
@@ -326,7 +371,7 @@ function procesarCuadro(t) {
   stats.conPelotaSeguida = (stats.conPelotaSeguida ?? 0) + (det.pelota?.origen === "seguida" ? 1 : 0);
   const seg = (performance.now() - stats.inicio) / 1000;
   stats.fps = stats.cuadros / Math.max(seg, 1e-3);
-  if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} · pose ${pct(stats.conPose)} · pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) · raqueta ${pct(stats.conRaqueta)} · rostro ${pct(stats.conRostro)} · ${modo === "camara" ? stats.fps.toFixed(0) + " fps · " : ""}${stats.origen} · pose ${stats.delegado} · objetos ${stats.delegadoObjetos || "CPU"} · v${VERSION}`;
+  if (stats.cuadros % 15 === 0) $("#contadores").textContent = `${resumenGolpes()} · pose ${pct(stats.conPose)} · pelota ${pct(stats.conPelota)} (detectada ${pct(stats.conPelotaMedida)}) · raqueta ${pct(stats.conRaqueta)} · rostro ${pct(stats.conRostro)} · ${modo === "camara" || modo === "youtube" ? stats.fps.toFixed(0) + " fps · " : ""}${stats.origen} · pose ${stats.delegado} · objetos ${stats.delegadoObjetos || "CPU"} · v${VERSION}`;
 }
 function pintarTrazado(det) {
   const W = det.W, H = det.H, k = Math.max(0.55, W / 640);
@@ -550,4 +595,4 @@ for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if 
 if (q.get("golpe")) $("#golpe").value = op.golpe;
 if (q.get("video")) { $("#velocidadVideo").value = q.get("vel") || "1"; fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message)); }
 if (q.get("camara")) usarCamara();
-if (q.get("yt")) { $("#ytEnlace").value = q.get("yt"); const esperar = setInterval(() => { if (servidor) { clearInterval(esperar); if (servidor.ytdlp) analizarYouTube(); } }, 300); }
+if (q.get("yt") && !WEB) { $("#ytEnlace").value = q.get("yt"); const esperar = setInterval(() => { if (servidor) { clearInterval(esperar); if (servidor.ytdlp) analizarYouTube(); } }, 300); }
