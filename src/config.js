@@ -2,7 +2,7 @@
 // REGLA: solo se ponen rangos que salen de una fuente citada. Si no hay rango
 // confiable, el valor queda en null y Martín puede escribir el suyo en Ajustes.
 
-export const VERSION = "0.7.0";
+export const VERSION = "0.8.0";
 
 export const OPCIONES_POR_DEFECTO = {
   mano: "diestro",            // "diestro" | "zurdo"
@@ -31,6 +31,24 @@ export const OPCIONES_POR_DEFECTO = {
   umbralDesplazamiento: 1.0,  // desplazamiento de la cadera (troncos) en 1,5 s antes del impacto: más = remate
   lentitud: 1,                // si el video es cámara lenta: cuántas veces más lento que la realidad
   saquePie: "fu",             // técnica de pies en el saque: "fu" (foot-up) | "fb" (foot-back), Reid 2008
+};
+
+// Heurísticas de la vista demostrativa del golpe. NO son verdad biomecánica ni
+// rangos de una publicación: solo deciden si la marca se pinta en verde o en ámbar.
+// La profundidad de MediaPipe con una sola cámara es aproximada. El origen de
+// poseWorldLandmarks está en el centro de las caderas en cada cuadro, así que el
+// «peso» se lee del desplazamiento de la cadera respecto a los tobillos.
+export const UMBRALES_VISTA3D = {
+  antesS: 0.6,                 // segundos de pose que se guardan antes del impacto
+  despuesS: 0.5,               // segundos de pose que se guardan después del impacto
+  suavizadoRadio: 2,           // cuadros a cada lado de la media móvil de cada punto
+  maxCuadros: 60,              // tope al guardar la ventana, para no llenar el almacenamiento del navegador
+  golpeDelanteM: 0.10,         // muñeca, en el impacto, por delante de la cadera en el eje del golpe (m)
+  pesoAdelanteM: 0.03,         // avance de la cadera respecto a los tobillos, de la aceleración al impacto (m)
+  rotacionCaderaGrados: 20,    // separación máxima |hombros − cadera| desde el inicio hasta el impacto (°)
+  pieAtrasM: 0.04,             // avance del pie de atrás en el eje del golpe, del impacto a la terminación (m)
+  cabezaEstableM: 0.08,        // movimiento de la nariz respecto al centro de los hombros, de la aceleración al impacto (m)
+  largoRaquetaM: 0.50,         // cabeza de raqueta estimada más allá de la muñeca (el largo total ronda 0,68 m; esto es el tramo desde la mano)
 };
 
 // Rangos tomados SOLO de la tabla del agente Ingeniería de Rehabilitación y Biomecánica:

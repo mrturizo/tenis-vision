@@ -1,7 +1,7 @@
 /* Tenis Visión — generado desde src/. No editar a mano. */
 (() => {
   // src/config.js
-  var VERSION = "0.7.0";
+  var VERSION = "0.8.0";
   var OPCIONES_POR_DEFECTO = {
     mano: "diestro",
     // "diestro" | "zurdo"
@@ -52,6 +52,28 @@
     // si el video es cámara lenta: cuántas veces más lento que la realidad
     saquePie: "fu"
     // técnica de pies en el saque: "fu" (foot-up) | "fb" (foot-back), Reid 2008
+  };
+  var UMBRALES_VISTA3D = {
+    antesS: 0.6,
+    // segundos de pose que se guardan antes del impacto
+    despuesS: 0.5,
+    // segundos de pose que se guardan después del impacto
+    suavizadoRadio: 2,
+    // cuadros a cada lado de la media móvil de cada punto
+    maxCuadros: 60,
+    // tope al guardar la ventana, para no llenar el almacenamiento del navegador
+    golpeDelanteM: 0.1,
+    // muñeca, en el impacto, por delante de la cadera en el eje del golpe (m)
+    pesoAdelanteM: 0.03,
+    // avance de la cadera respecto a los tobillos, de la aceleración al impacto (m)
+    rotacionCaderaGrados: 20,
+    // separación máxima |hombros − cadera| desde el inicio hasta el impacto (°)
+    pieAtrasM: 0.04,
+    // avance del pie de atrás en el eje del golpe, del impacto a la terminación (m)
+    cabezaEstableM: 0.08,
+    // movimiento de la nariz respecto al centro de los hombros, de la aceleración al impacto (m)
+    largoRaquetaM: 0.5
+    // cabeza de raqueta estimada más allá de la muñeca (el largo total ronda 0,68 m; esto es el tramo desde la mano)
   };
   var VARIANTES_APOYO = {
     ans: { nombre: "Neutra de ataque", rango: [44, 62], id: "cadera_der_flexion_max_ans", texto: "53 \xB1 9\xB0" },
@@ -222,7 +244,7 @@
     fu: { nombre: "Pie adelante (foot-up)", rango: [42.4, 65.8], texto: "54,1 \xB1 11,7\xB0" },
     fb: { nombre: "Pie atr\xE1s (foot-back)", rango: [52.9, 78.1], texto: "65,5 \xB1 12,6\xB0" }
   };
-  var sinFuente = (clave, nombre, unidad, nota = "", confiabilidad = "media") => ({ clave, nombre, unidad, rango: null, ids: [], fuente: "Sin fuente num\xE9rica verificada.", confiabilidad, nota });
+  var sinFuente = (clave2, nombre, unidad, nota = "", confiabilidad = "media") => ({ clave: clave2, nombre, unidad, rango: null, ids: [], fuente: "Sin fuente num\xE9rica verificada.", confiabilidad, nota });
   var LENTO = "Solo tiene sentido con video a velocidad real (o con \xABc\xE1mara lenta \xD7N\xBB bien puesto en Ajustes).";
   var REVES_1 = [
     {
@@ -595,17 +617,17 @@
   var REFERENCIAS_GOLPE = { derecha: null, reves1: REVES_1, reves2: REVES_2, saque: SAQUE, volea_derecha: VOLEA_D, volea_reves: VOLEA_R, remate: REMATE };
   var AVISO_GENERAL = "Rangos = media \xB1 1 DE de la fuente citada en cada fila (derecha: tabla de Biomec\xE1nica; rev\xE9s y saque: tablas de biomecanica_3d v0.9; voleas: Katsumi 2026 y Chao 2008; remate: sin fuente). Muestras peque\xF1as (6\u201320 jugadores, casi todos hombres adultos avanzados). MediaPipe erra entre 3 y 9\xB0 frente a marcadores y falla en el tobillo (Bini 2023). Las medidas marcadas \xABorientativa\xBB tienen baja confiabilidad con una sola c\xE1mara.";
   REFERENCIAS_GOLPE.derecha = REFERENCIAS_POR_DEFECTO;
-  function cargarJSON(clave, porDefecto) {
+  function cargarJSON(clave2, porDefecto) {
     try {
-      const v = JSON.parse(localStorage.getItem(clave));
+      const v = JSON.parse(localStorage.getItem(clave2));
       return v ?? structuredClone(porDefecto);
     } catch {
       return structuredClone(porDefecto);
     }
   }
-  function guardarJSON(clave, valor) {
+  function guardarJSON(clave2, valor) {
     try {
-      localStorage.setItem(clave, JSON.stringify(valor));
+      localStorage.setItem(clave2, JSON.stringify(valor));
     } catch {
     }
   }
@@ -678,13 +700,13 @@
     let fiable = true;
     if (L2 < 0.18 * tam) {
       fiable = false;
-      const largo = caja.w >= caja.h ? { x: 1, y: 0 } : { x: 0, y: 1 };
+      const largo2 = caja.w >= caja.h ? { x: 1, y: 0 } : { x: 0, y: 1 };
       let s = 1;
       if (codo) {
         const a = { x: muneca.x - codo.x, y: muneca.y - codo.y };
-        s = Math.sign(a.x * largo.x + a.y * largo.y) || 1;
+        s = Math.sign(a.x * largo2.x + a.y * largo2.y) || 1;
       }
-      d = { x: largo.x * s, y: largo.y * s };
+      d = { x: largo2.x * s, y: largo2.y * s };
     } else d = { x: d.x / L2, y: d.y / L2 };
     const punta = salidaRayo(muneca, d, caja) ?? { x: c.x + d.x * tam / 2, y: c.y + d.y * tam / 2 };
     const v = { x: punta.x - muneca.x, y: punta.y - muneca.y };
@@ -801,8 +823,8 @@
       this.p = null;
     }
     /** med = detección del cuadro (o null); dt en s; escala = tamaño del tronco en px. Devuelve la pelota a dibujar. */
-    actualizar(med, t, escala = 100, maxPerdidos = 5) {
-      const puerta = 2.5 * escala;
+    actualizar(med, t, escala2 = 100, maxPerdidos = 5) {
+      const puerta = 2.5 * escala2;
       if (this.p) {
         const dt = Math.max(1e-3, t - this.p.t);
         const px2 = this.p.x + this.p.vx * dt, py = this.p.y + this.p.vy * dt;
@@ -934,8 +956,8 @@
     /** Copia del cuadro completo, reducida a 640 px en el lado largo, para el detector de objetos.
      *  No se le pasa el <video>: tras la pose, el cuadro de la cámara a veces llega vacío al segundo modelo. */
     prepararCompleto(fuente, W, H) {
-      const escala = Math.min(1, 640 / Math.max(W, H));
-      const w = Math.max(1, Math.round(W * escala)), h = Math.max(1, Math.round(H * escala));
+      const escala2 = Math.min(1, 640 / Math.max(W, H));
+      const w = Math.max(1, Math.round(W * escala2)), h = Math.max(1, Math.round(H * escala2));
       const lienzo2 = this.lienzoCompleto;
       lienzo2.width = w;
       lienzo2.height = h;
@@ -1138,6 +1160,15 @@
   }
 
   // src/biomecanica.js
+  function compactarMundo(mundo) {
+    const r = (v) => Math.round((Number(v) || 0) * 1e4) / 1e4;
+    const out = [];
+    for (let i = 0; i < 33; i++) {
+      const p = mundo?.[i] || {};
+      out.push([r(p.x), r(p.y), r(p.z)]);
+    }
+    return out;
+  }
   function lados(mano) {
     const d = mano === "zurdo";
     return {
@@ -1209,6 +1240,8 @@
       angHombros,
       angCadera,
       separacion: envolver(angHombros - angCadera),
+      // Ventana 3D del golpe (vista demostrativa). 33 puntos [x,y,z] en metros, convención de MediaPipe.
+      mundoPts: compactarMundo(mundo),
       visMuneca: pose[s.muneca].visibility ?? 1,
       pelota,
       raqueta,
@@ -1866,10 +1899,10 @@
         else if (Math.hypot(p.x - ultimo.x, p.y - ultimo.y) > this.maxSalto * Math.max(10, tronco)) corte = true;
       }
       this.puntos.push({ x: p.x, y: p.y, t, origen: p.origen, corte, cadera: cadera ? { x: cadera.x, y: cadera.y } : null });
-      let quitar = Math.max(0, this.puntos.length - this.maxPuntos);
-      if (this.maxEdad != null) while (quitar < this.puntos.length && t - this.puntos[quitar].t > this.maxEdad) quitar++;
-      if (quitar) {
-        this.puntos.splice(0, quitar);
+      let quitar2 = Math.max(0, this.puntos.length - this.maxPuntos);
+      if (this.maxEdad != null) while (quitar2 < this.puntos.length && t - this.puntos[quitar2].t > this.maxEdad) quitar2++;
+      if (quitar2) {
+        this.puntos.splice(0, quitar2);
         if (this.puntos[0]) this.puntos[0].corte = true;
       }
       this.tUltimo = t;
@@ -2106,9 +2139,9 @@
       this.n = n;
       this.v = /* @__PURE__ */ new Map();
     }
-    agregar(clave, x) {
-      let a = this.v.get(clave);
-      if (!a) this.v.set(clave, a = []);
+    agregar(clave2, x) {
+      let a = this.v.get(clave2);
+      if (!a) this.v.set(clave2, a = []);
       if (Number.isFinite(x)) {
         a.push(x);
         if (a.length > this.n) a.shift();
@@ -2745,6 +2778,1270 @@
     }
   };
 
+  // src/vista3d.js
+  var LM = {
+    nariz: 0,
+    hombroI: 11,
+    hombroD: 12,
+    codoI: 13,
+    codoD: 14,
+    munecaI: 15,
+    munecaD: 16,
+    meniqueI: 17,
+    meniqueD: 18,
+    indiceI: 19,
+    indiceD: 20,
+    caderaI: 23,
+    caderaD: 24,
+    rodillaI: 25,
+    rodillaD: 26,
+    tobilloI: 27,
+    tobilloD: 28,
+    pieI: 31,
+    pieD: 32
+  };
+  var NOMBRES_FASE = {
+    preparacion: "Preparaci\xF3n y carga",
+    aceleracion: "Aceleraci\xF3n",
+    impacto: "Impacto",
+    terminacion: "Terminaci\xF3n relajada"
+  };
+  var NOTA_HEURISTICA = "Marcas heur\xEDsticas de esta vista, no una medida biomec\xE1nica. La profundidad de MediaPipe con una sola c\xE1mara es aproximada: el eje del golpe sale del propio swing, y el peso se lee de la cadera respecto a los tobillos porque el origen del mundo est\xE1 en la cadera en cada cuadro.";
+  var r4 = (n) => Math.round(n * 1e4) / 1e4;
+  function esReves(tipo) {
+    return tipo === "reves" || tipo === "reves1" || tipo === "reves2" || tipo === "volea_reves";
+  }
+  function munecaDominante(mano) {
+    return mano === "zurdo" ? LM.munecaI : LM.munecaD;
+  }
+  function codoDominante(mano) {
+    return mano === "zurdo" ? LM.codoI : LM.codoD;
+  }
+  function indiceDominante(mano) {
+    return mano === "zurdo" ? LM.indiceI : LM.indiceD;
+  }
+  function pieAtras(mano, tipo) {
+    const derecho = mano !== "zurdo" !== esReves(tipo);
+    return derecho ? LM.tobilloD : LM.tobilloI;
+  }
+  function aEscena(p) {
+    return [p[0], -p[1], -p[2]];
+  }
+  function aEscenaLista(puntos) {
+    return puntos.map(aEscena);
+  }
+  function suavizarCuadros(cuadros, radio = UMBRALES_VISTA3D.suavizadoRadio) {
+    if (!cuadros?.length) return [];
+    const n = cuadros.length;
+    const m = cuadros[0].p.length;
+    const r = Math.max(0, radio | 0);
+    return cuadros.map((c, i) => {
+      const i0 = Math.max(0, i - r), i1 = Math.min(n - 1, i + r);
+      const w = i1 - i0 + 1;
+      const p = [];
+      for (let k = 0; k < m; k++) {
+        let x = 0, y = 0, z = 0;
+        for (let j = i0; j <= i1; j++) {
+          const q2 = cuadros[j].p[k];
+          x += q2[0];
+          y += q2[1];
+          z += q2[2];
+        }
+        p.push([r4(x / w), r4(y / w), r4(z / w)]);
+      }
+      return { t: r4(c.t), p };
+    });
+  }
+  function ventanaDesdeBuffer(buf, tImpacto, umbrales = UMBRALES_VISTA3D) {
+    const antes = umbrales.antesS, despues = umbrales.despuesS;
+    const cuadros = [];
+    for (const f of buf ?? []) {
+      if (!f?.mundoPts || f.mundoPts.length < 33 || !Number.isFinite(f.t)) continue;
+      if (f.t < tImpacto - antes - 1e-4 || f.t > tImpacto + despues + 1e-4) continue;
+      cuadros.push({ t: r4(f.t), p: f.mundoPts });
+    }
+    return limitarCuadros(cuadros, umbrales.maxCuadros, tImpacto);
+  }
+  function limitarCuadros(cuadros, max = UMBRALES_VISTA3D.maxCuadros, tImpacto = null) {
+    if (!cuadros || cuadros.length <= max) return cuadros ? cuadros.slice() : [];
+    const iImp = tImpacto == null ? null : indiceCercano(cuadros, tImpacto);
+    const elegidos = /* @__PURE__ */ new Set();
+    const paso = (cuadros.length - 1) / Math.max(1, max - 1);
+    for (let k = 0; k < max; k++) elegidos.add(Math.round(k * paso));
+    if (iImp != null) {
+      elegidos.add(iImp);
+      while (elegidos.size > max) {
+        let peor = null, dMin = Infinity;
+        for (const i of elegidos) {
+          if (i === iImp) continue;
+          const d = Math.abs(i - iImp);
+          if (d < dMin) {
+            dMin = d;
+            peor = i;
+          }
+        }
+        if (peor == null) break;
+        elegidos.delete(peor);
+      }
+    }
+    return [...elegidos].sort((a, b) => a - b).map((i) => cuadros[i]);
+  }
+  function indiceCercano(cuadros, t) {
+    let b = 0, d = Infinity;
+    for (let i = 0; i < cuadros.length; i++) {
+      const dd = Math.abs(cuadros[i].t - t);
+      if (dd < d) {
+        d = dd;
+        b = i;
+      }
+    }
+    return b;
+  }
+  function envolverRad(d) {
+    return Math.atan2(Math.sin(d), Math.cos(d));
+  }
+  function dist32(a, b) {
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  }
+  function sub2(a, b) {
+    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  }
+  function add(a, b) {
+    return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  }
+  function escala(a, s) {
+    return [a[0] * s, a[1] * s, a[2] * s];
+  }
+  function largo(a) {
+    return Math.hypot(a[0], a[1], a[2]);
+  }
+  function unit(a) {
+    const n = largo(a);
+    return n < 1e-8 ? null : escala(a, 1 / n);
+  }
+  function medio(a, b) {
+    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+  }
+  function yaw(a, b) {
+    return Math.atan2(b[2] - a[2], b[0] - a[0]);
+  }
+  function horizontal(x, z) {
+    const n = Math.hypot(x, z);
+    if (n < 1e-6) return null;
+    return [x / n, 0, z / n];
+  }
+  function velocidades(cuadros, escena, indice) {
+    const v = new Array(cuadros.length).fill(0);
+    for (let i = 1; i < cuadros.length; i++) {
+      const dt = Math.max(1e-4, cuadros[i].t - cuadros[i - 1].t);
+      v[i] = dist32(escena[i][indice], escena[i - 1][indice]) / dt;
+    }
+    return v;
+  }
+  function separacionGrados(escena) {
+    return escena.map((p) => envolverRad(yaw(p[LM.hombroI], p[LM.hombroD]) - yaw(p[LM.caderaI], p[LM.caderaD])) * 180 / Math.PI);
+  }
+  function segmentarFases(cuadros, opciones = {}) {
+    const mano = opciones.mano ?? "diestro";
+    const n = cuadros.length;
+    if (!n) throw new Error("sin cuadros");
+    const escena = cuadros.map((c) => aEscenaLista(c.p));
+    const iMun = munecaDominante(mano);
+    const vel = velocidades(cuadros, escena, iMun);
+    const sep = separacionGrados(escena);
+    let iImpacto = opciones.tImpacto == null ? 0 : indiceCercano(cuadros, opciones.tImpacto);
+    if (opciones.tImpacto == null) {
+      let pico = -Infinity;
+      for (let i = 0; i < n; i++) if (vel[i] > pico) {
+        pico = vel[i];
+        iImpacto = i;
+      }
+    }
+    iImpacto = Math.max(0, Math.min(n - 1, iImpacto));
+    let iCarga = 0, mejorSep = -1;
+    for (let i = 0; i <= iImpacto; i++) {
+      const a = Math.abs(sep[i]);
+      if (a > mejorSep) {
+        mejorSep = a;
+        iCarga = i;
+      }
+    }
+    const picoPre = Math.max(0, ...vel.slice(0, iImpacto + 1));
+    const umbralV = Math.max(0.15, 0.45 * picoPre);
+    let iAcel = iCarga;
+    for (let i = iCarga; i < iImpacto; i++) {
+      if (vel[i] >= umbralV) {
+        iAcel = i;
+        break;
+      }
+    }
+    if (iAcel === iCarga && iImpacto > iCarga) {
+      let m = Infinity;
+      for (let i = iCarga; i < iImpacto; i++) if (vel[i] < m) {
+        m = vel[i];
+        iAcel = i;
+      }
+    }
+    const picoImp = vel[iImpacto] || picoPre;
+    let iFin = n - 1, mejorD = -1;
+    const mun = (i) => escena[i][iMun];
+    for (let i = iImpacto; i < n; i++) {
+      const d = dist32(mun(i), mun(iImpacto));
+      const quieto = vel[i] <= 0.4 * picoImp || i === n - 1;
+      if (i === iImpacto) continue;
+      if (quieto && d >= mejorD) {
+        mejorD = d;
+        iFin = i;
+      }
+    }
+    if (n === 1) iFin = 0;
+    const indices = { carga: iCarga, aceleracion: iAcel, impacto: iImpacto, terminacion: iFin };
+    return { indices, velocidad: vel, separacion: sep, escena };
+  }
+  function faseDe(u, indices) {
+    const i = Math.round(Math.max(0, u));
+    if (i < indices.aceleracion) return "preparacion";
+    if (i < indices.impacto) return "aceleracion";
+    if (i === indices.impacto) return "impacto";
+    return "terminacion";
+  }
+  function ejeGolpe(escena, iDesde, iImpacto, iMuneca) {
+    const viaje = sub2(escena[iImpacto][iMuneca], escena[iDesde][iMuneca]);
+    const porViaje = horizontal(viaje[0], viaje[2]);
+    const hipL = escena[iImpacto][LM.caderaI], hipR = escena[iImpacto][LM.caderaD];
+    const linea = horizontal(hipR[0] - hipL[0], hipR[2] - hipL[2]);
+    if (!linea) return porViaje ?? [0, 0, 1];
+    const n1 = horizontal(-linea[2], linea[0]);
+    const n2 = n1 ? [-n1[0], 0, -n1[2]] : null;
+    if (!porViaje || !n1) {
+      const c = medio(hipL, hipR), w = escena[iImpacto][iMuneca];
+      return horizontal(w[0] - c[0], w[2] - c[2]) ?? [0, 0, 1];
+    }
+    const d1 = n1[0] * porViaje[0] + n1[2] * porViaje[2];
+    const d2 = n2[0] * porViaje[0] + n2[2] * porViaje[2];
+    return (d1 >= d2 ? d1 : d2) > 0.35 ? d1 >= d2 ? n1 : n2 : porViaje;
+  }
+  function proyeccion(p, origen, eje) {
+    return (p[0] - origen[0]) * eje[0] + (p[2] - origen[2]) * eje[2];
+  }
+  var fmtNum = (n, d) => n.toLocaleString("es-CO", { maximumFractionDigits: d, minimumFractionDigits: d });
+  function calcularIndicaciones(seg, opciones = {}) {
+    const mano = opciones.mano ?? "diestro";
+    const tipo = opciones.tipo ?? "derecha";
+    const u = { ...UMBRALES_VISTA3D, ...opciones.umbrales };
+    const { indices, escena, separacion } = seg;
+    const iMun = munecaDominante(mano);
+    const iPie = pieAtras(mano, tipo);
+    const i0 = indices.aceleracion;
+    const iImp = indices.impacto;
+    const iFin = indices.terminacion;
+    const eje = ejeGolpe(escena, i0, iImp, iMun);
+    const cadera = (i) => medio(escena[i][LM.caderaI], escena[i][LM.caderaD]);
+    const hombros = (i) => medio(escena[i][LM.hombroI], escena[i][LM.hombroD]);
+    const tobillos = (i) => medio(escena[i][LM.tobilloI], escena[i][LM.tobilloD]);
+    const delante = proyeccion(escena[iImp][iMun], cadera(iImp), eje);
+    const peso0 = proyeccion(cadera(i0), tobillos(i0), eje);
+    const peso1 = proyeccion(cadera(iImp), tobillos(iImp), eje);
+    const peso = peso1 - peso0;
+    let rot = 0;
+    for (let i = 0; i <= iImp; i++) rot = Math.max(rot, Math.abs(separacion[i]));
+    const pie = proyeccion(escena[iFin][iPie], escena[iImp][iPie], eje);
+    const narizRel = (i) => sub2(escena[i][LM.nariz], hombros(i));
+    const baseNariz = narizRel(i0);
+    let cabeza = 0;
+    for (let i = i0; i <= iImp; i++) cabeza = Math.max(cabeza, dist32(narizRel(i), baseNariz));
+    const marca = (clave2, texto, valor, umbral, unidad, cumpleSiMayor, ancla, momento, frase) => ({
+      clave: clave2,
+      texto,
+      valor: r4(valor),
+      umbral,
+      unidad,
+      cumple: cumpleSiMayor ? valor >= umbral : valor <= umbral,
+      ancla,
+      momento,
+      detalle: frase
+    });
+    return [
+      marca(
+        "delante",
+        "Golpe delante del cuerpo",
+        delante,
+        u.golpeDelanteM,
+        "m",
+        true,
+        "muneca",
+        "impacto",
+        `La mu\xF1eca queda ${fmtNum(delante * 100, 0)} cm por delante de la cadera en el eje del golpe. Umbral heur\xEDstico: ${fmtNum(u.golpeDelanteM * 100, 0)} cm.`
+      ),
+      marca(
+        "peso",
+        "Peso hacia adelante",
+        peso,
+        u.pesoAdelanteM,
+        "m",
+        true,
+        "pelvis",
+        "impacto",
+        `La cadera avanza ${fmtNum(peso * 100, 0)} cm respecto a los tobillos hasta el impacto. Umbral heur\xEDstico: ${fmtNum(u.pesoAdelanteM * 100, 0)} cm.`
+      ),
+      marca(
+        "rotacion",
+        "Rotaci\xF3n de cadera",
+        rot,
+        u.rotacionCaderaGrados,
+        "\xB0",
+        true,
+        "pelvis",
+        "preparacion",
+        `La separaci\xF3n hombros\u2212cadera llega a ${fmtNum(rot, 0)}\xB0. Umbral heur\xEDstico: ${fmtNum(u.rotacionCaderaGrados, 0)}\xB0.`
+      ),
+      marca(
+        "pie",
+        "Pie de atr\xE1s acompa\xF1a",
+        pie,
+        u.pieAtrasM,
+        "m",
+        true,
+        "pie",
+        "terminacion",
+        `El pie de atr\xE1s avanza ${fmtNum(pie * 100, 0)} cm en el eje del golpe despu\xE9s del impacto. Umbral heur\xEDstico: ${fmtNum(u.pieAtrasM * 100, 0)} cm.`
+      ),
+      marca(
+        "cabeza",
+        "Cabeza estable",
+        cabeza,
+        u.cabezaEstableM,
+        "m",
+        false,
+        "nariz",
+        "impacto",
+        `La nariz se mueve ${fmtNum(cabeza * 100, 0)} cm respecto a los hombros. Umbral heur\xEDstico: ${fmtNum(u.cabezaEstableM * 100, 0)} cm.`
+      )
+    ];
+  }
+  function puntoRaqueta(escena, mano, largoM = UMBRALES_VISTA3D.largoRaquetaM) {
+    const m = escena[munecaDominante(mano)];
+    const c = escena[codoDominante(mano)];
+    const ind = escena[indiceDominante(mano)];
+    const ante = unit(sub2(m, c));
+    const dedo = unit(sub2(ind, m));
+    let dir = ante;
+    if (ante && dedo) dir = unit(add(escala(ante, 0.65), escala(dedo, 0.35))) ?? ante;
+    if (!dir) return m.slice();
+    return add(m, escala(dir, largoM));
+  }
+  function arcoRotacion(escena, indices) {
+    const i0 = 0, i1 = indices.impacto;
+    const c0 = medio(escena[i0][LM.caderaI], escena[i0][LM.caderaD]);
+    const c1 = medio(escena[i1][LM.caderaI], escena[i1][LM.caderaD]);
+    const centro = medio(c0, c1);
+    let a0 = yaw(escena[i0][LM.caderaI], escena[i0][LM.caderaD]);
+    let a1 = yaw(escena[i1][LM.caderaI], escena[i1][LM.caderaD]);
+    let d = envolverRad(a1 - a0);
+    if (Math.abs(d) < 0.15) d = d >= 0 ? 0.8 : -0.8;
+    const y = centro[1] + 0.12;
+    const radio = 0.42;
+    const puntos = [];
+    const pasos = 18;
+    for (let k = 0; k <= pasos; k++) {
+      const a = a0 + d * (k / pasos);
+      puntos.push([centro[0] + Math.cos(a) * radio, y, centro[2] + Math.sin(a) * radio]);
+    }
+    return { puntos, centro, y };
+  }
+  function fpsDe(cuadros) {
+    if (!cuadros || cuadros.length < 2) return 30;
+    const dt = (cuadros[cuadros.length - 1].t - cuadros[0].t) / (cuadros.length - 1);
+    return dt > 1e-4 ? 1 / dt : 30;
+  }
+  function prepararVista3d({ cuadros, tImpacto, mano = "diestro", tipo = "derecha", umbrales } = {}) {
+    if (!cuadros || cuadros.length < 4) return null;
+    const u = { ...UMBRALES_VISTA3D, ...umbrales };
+    const suaves = suavizarCuadros(limitarCuadros(cuadros, u.maxCuadros, tImpacto), u.suavizadoRadio);
+    const seg = segmentarFases(suaves, { tImpacto, mano, tipo, umbrales: u });
+    const indicaciones = calcularIndicaciones(seg, { mano, tipo, umbrales: u });
+    return {
+      sistema: "mediapipe-world",
+      mano,
+      tipo,
+      cuadros: suaves,
+      fps: r4(fpsDe(suaves)),
+      indices: seg.indices,
+      indicaciones,
+      sintetico: false
+    };
+  }
+
+  // src/ejemploGolpe.js
+  var FPS = 30;
+  var N = 33;
+  var T_FIN = (N - 1) / FPS;
+  var PARES = [[1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20], [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32]];
+  var clamp01 = (u) => Math.max(0, Math.min(1, u));
+  var suave = (u) => {
+    u = clamp01(u);
+    return u * u * (3 - 2 * u);
+  };
+  var easeIn = (u) => {
+    u = clamp01(u);
+    return u * u * u;
+  };
+  var easeOut = (u) => {
+    u = clamp01(u);
+    return 1 - (1 - u) ** 3;
+  };
+  var lerp = (a, b, u) => a + (b - a) * u;
+  var lerp3 = (a, b, u) => [lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u)];
+  function clave(claves, t) {
+    if (t <= claves[0].t) return claves[0].v;
+    for (let i = 1; i < claves.length; i++) {
+      if (t <= claves[i].t || i === claves.length - 1) {
+        const u = (t - claves[i - 1].t) / (claves[i].t - claves[i - 1].t);
+        const modo2 = claves[i].ease ?? "suave";
+        const e = modo2 === "in" ? easeIn(u) : modo2 === "out" ? easeOut(u) : suave(u);
+        return typeof claves[0].v === "number" ? lerp(claves[i - 1].v, claves[i].v, e) : lerp3(claves[i - 1].v, claves[i].v, e);
+      }
+    }
+    return claves[claves.length - 1].v;
+  }
+  function rotY(p, yaw2) {
+    const c = Math.cos(yaw2), s = Math.sin(yaw2);
+    return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+  }
+  var sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  var add2 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  var esc = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  var len = (a) => Math.hypot(a[0], a[1], a[2]);
+  function unit2(a) {
+    const n = len(a);
+    return n < 1e-8 ? [0, 1, 0] : esc(a, 1 / n);
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function codoIK(hombro, muneca, l1, l2, polo) {
+    let dir = sub3(muneca, hombro);
+    let d = len(dir);
+    const max = l1 + l2 - 1e-4, min = Math.abs(l1 - l2) + 1e-4;
+    if (d > max) {
+      dir = esc(unit2(dir), max);
+      d = max;
+    } else if (d < min) {
+      dir = esc(unit2(dir), min);
+      d = min;
+    }
+    const cosA = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d);
+    const ang = Math.acos(Math.max(-1, Math.min(1, cosA)));
+    const eje = unit2(dir);
+    const proy = polo[0] * eje[0] + polo[1] * eje[1] + polo[2] * eje[2];
+    let hacia = sub3(polo, esc(eje, proy));
+    if (len(hacia) < 1e-4) hacia = unit2(cross(eje, [0, 0, 1]));
+    else hacia = unit2(hacia);
+    return add2(hombro, add2(esc(eje, Math.cos(ang) * l1), esc(hacia, Math.sin(ang) * l1)));
+  }
+  function dedos(muneca, codo, lado) {
+    const dir = unit2(sub3(muneca, codo));
+    const indice = add2(muneca, esc(dir, 0.09));
+    let lateral = cross(dir, [0, 1, 0]);
+    if (len(lateral) < 1e-4) lateral = [lado, 0, 0];
+    lateral = unit2(lateral);
+    return {
+      indice,
+      menique: add2(indice, esc(lateral, 0.035 * lado)),
+      pulgar: add2(muneca, esc(lateral, -0.04 * lado))
+    };
+  }
+  var HIP = [
+    { t: 0, v: -0.45 },
+    { t: 0.28, v: -0.55, ease: "suave" },
+    { t: 0.6, v: 0.35, ease: "in" },
+    { t: T_FIN, v: 0.7, ease: "out" }
+  ];
+  var HOMBRO = [
+    { t: 0, v: -0.85 },
+    { t: 0.28, v: -1.2, ease: "suave" },
+    { t: 0.6, v: 0.05, ease: "in" },
+    { t: T_FIN, v: 0.9, ease: "out" }
+  ];
+  var MUNECA = [
+    { t: 0, v: [0.26, 0.28, -0.02] },
+    { t: 0.28, v: [0.34, 0.4, -0.2], ease: "suave" },
+    { t: 0.6, v: [0.06, 0.24, 0.46], ease: "in" },
+    { t: T_FIN, v: [-0.32, 0.6, 0], ease: "out" }
+  ];
+  var PESO = [
+    { t: 0, v: -0.02 },
+    { t: 0.28, v: 0, ease: "suave" },
+    { t: 0.6, v: 0.14, ease: "in" },
+    { t: T_FIN, v: 0.12, ease: "out" }
+  ];
+  var PASO = [
+    { t: 0, v: -0.04 },
+    { t: 0.6, v: -0.02, ease: "suave" },
+    { t: T_FIN, v: 0.18, ease: "out" }
+  ];
+  function pierna(hip, peso, extra) {
+    const ankle = [hip[0], -0.84, hip[2] - peso + extra];
+    const knee = [(hip[0] + ankle[0]) / 2, -0.42, (hip[2] + ankle[2]) / 2 + 0.055];
+    return {
+      knee,
+      ankle,
+      heel: [ankle[0], -0.89, ankle[2] - 0.05],
+      toe: [ankle[0], -0.84, ankle[2] + 0.14]
+    };
+  }
+  function cuadroJugador(t, opciones) {
+    const reves = esReves(opciones.tipo);
+    const signo = reves ? -1 : 1;
+    const defecto = opciones.defecto ?? null;
+    let hipYaw = clave(HIP, t) * signo;
+    let shoYaw = clave(HOMBRO, t) * signo;
+    if (defecto === "sin-rotacion") shoYaw = hipYaw;
+    let peso = defecto === "sin-peso" ? 0 : clave(PESO, t);
+    let paso = defecto === "pie-quieto" ? -0.02 : clave(PASO, t);
+    const hipL = rotY([-0.11, 0, 0], hipYaw);
+    const hipR = rotY([0.11, 0, 0], hipYaw);
+    const shoL = rotY([-0.18, 0.5, 0], shoYaw);
+    const shoR = rotY([0.18, 0.5, 0], shoYaw);
+    const atrasDer = !reves;
+    const pL = pierna(hipL, peso, atrasDer ? 0 : paso);
+    const pR = pierna(hipR, peso, atrasDer ? paso : 0);
+    const clavesMuneca = defecto === "detras" ? [
+      { t: 0, v: [0.26, 0.28, -0.15] },
+      { t: 0.28, v: [0.34, 0.4, -0.48], ease: "suave" },
+      { t: 0.6, v: [0.06, 0.24, -0.2], ease: "in" },
+      { t: T_FIN, v: [0.02, 0.42, -0.05], ease: "out" }
+    ] : MUNECA;
+    let muneca = clave(clavesMuneca, t);
+    muneca = [muneca[0] * signo, muneca[1], muneca[2]];
+    const codo = codoIK(shoR, muneca, 0.3, 0.27, [signo, -0.25, -0.35]);
+    const mano = dedos(muneca, codo, signo);
+    const codoL = add2(shoL, rotY([-0.05, -0.22, 0.05], shoYaw));
+    const munecaL = add2(shoL, rotY([-0.02, -0.42, 0.1], shoYaw));
+    const manoL = dedos(munecaL, codoL, -1);
+    let nariz = rotY([0, 0.68, 0.04], shoYaw);
+    if (defecto === "cabeza" && t >= 0.5) nariz = add2(nariz, [0, 0.22 * Math.min(1, (t - 0.5) / 0.1), 0]);
+    const orejaL = rotY([-0.08, 0.66, 0], shoYaw);
+    const orejaR = rotY([0.08, 0.66, 0], shoYaw);
+    const ojoL = rotY([-0.03, 0.7, 0.05], shoYaw);
+    const ojoR = rotY([0.03, 0.7, 0.05], shoYaw);
+    const p = Array.from({ length: 33 }, () => [0, 0.6, 0]);
+    const poner = (i, v) => {
+      p[i] = v;
+    };
+    poner(0, nariz);
+    poner(1, add2(ojoL, [-0.01, 0, 0]));
+    poner(2, ojoL);
+    poner(3, add2(ojoL, [0.012, 0, 0]));
+    poner(4, add2(ojoR, [-0.012, 0, 0]));
+    poner(5, ojoR);
+    poner(6, add2(ojoR, [0.01, 0, 0]));
+    poner(7, orejaL);
+    poner(8, orejaR);
+    poner(9, rotY([-0.02, 0.64, 0.045], shoYaw));
+    poner(10, rotY([0.02, 0.64, 0.045], shoYaw));
+    poner(11, shoL);
+    poner(12, shoR);
+    poner(13, codoL);
+    poner(14, codo);
+    poner(15, munecaL);
+    poner(16, muneca);
+    poner(17, manoL.menique);
+    poner(18, mano.menique);
+    poner(19, manoL.indice);
+    poner(20, mano.indice);
+    poner(21, manoL.pulgar);
+    poner(22, mano.pulgar);
+    poner(23, hipL);
+    poner(24, hipR);
+    poner(25, pL.knee);
+    poner(26, pR.knee);
+    poner(27, pL.ankle);
+    poner(28, pR.ankle);
+    poner(29, pL.heel);
+    poner(30, pR.heel);
+    poner(31, pL.toe);
+    poner(32, pR.toe);
+    return p;
+  }
+  function aMediaPipe(p) {
+    const r = (n) => Math.round(n * 1e4) / 1e4;
+    return [r(-p[0]), r(-p[1]), r(-p[2])];
+  }
+  function generarGolpeEjemplo(opciones = {}) {
+    const mano = opciones.mano ?? "diestro";
+    const tipo = opciones.tipo ?? "derecha";
+    const cuadros = [];
+    for (let i = 0; i < N; i++) {
+      const t = i / FPS;
+      const pts = cuadroJugador(t, { ...opciones, tipo });
+      if (mano === "zurdo") {
+        for (const q2 of pts) q2[0] = -q2[0];
+        for (const [a, b] of PARES) {
+          const tmp = pts[a];
+          pts[a] = pts[b];
+          pts[b] = tmp;
+        }
+      }
+      cuadros.push({ t: Math.round(t * 1e4) / 1e4, p: pts.map(aMediaPipe) });
+    }
+    return {
+      nombre: opciones.nombre ?? "Derecha de ejemplo",
+      nota: "Poses sint\xE9ticas, no capturadas de un video. Sirven para abrir la vista demostrativa sin c\xE1mara ni clip.",
+      licencia: "Generado para este repositorio; mismo uso que el c\xF3digo de la app.",
+      mano,
+      tipo,
+      fps: FPS,
+      tImpacto: 0.6,
+      sistema: "mediapipe-world",
+      ejes: "x a la derecha de la imagen, y hacia abajo, z menor = m\xE1s cerca de la c\xE1mara. Origen en el centro de las caderas de cada cuadro.",
+      cuadros
+    };
+  }
+
+  // src/visor3d.js
+  var THREE_LOCAL = "vendor/three/three.module.min.js";
+  var THREE_CDN = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js";
+  var AZ_FRENTE = 0.62;
+  var AZ_ATRAS = 2.12;
+  var HOLD_IMPACTO = 1.6;
+  var HOLD_FIN = 2;
+  var threeP = null;
+  function cargarThree() {
+    if (!threeP) threeP = (async () => {
+      const base = new URL(".", location.href).href;
+      try {
+        return await import(
+          /* @vite-ignore */
+          base + THREE_LOCAL
+        );
+      } catch {
+        return await import(
+          /* @vite-ignore */
+          THREE_CDN
+        );
+      }
+    })();
+    return threeP;
+  }
+  function htmlBoton3d(golpe) {
+    const ok = (golpe?.vista3d?.cuadros?.length ?? 0) >= 4;
+    const n = golpe?.numero ?? "";
+    if (!ok) return `<button type="button" class="btn-3d" disabled title="Este golpe no tiene la ventana de pose 3D (hacen falta los puntos de mundo de MediaPipe)">Ver en 3D</button>`;
+    return `<button type="button" class="btn-3d" data-n="${n}">Ver en 3D</button>`;
+  }
+  async function cargarEjemplo() {
+    let datos = null;
+    try {
+      const r = await fetch(new URL("demo/golpe_ejemplo_3d.json", location.href));
+      if (r.ok) datos = await r.json();
+    } catch {
+    }
+    if (!datos?.cuadros?.length) datos = generarGolpeEjemplo();
+    const vista = prepararVista3d({ cuadros: datos.cuadros, tImpacto: datos.tImpacto, mano: datos.mano, tipo: datos.tipo });
+    if (vista) vista.sintetico = true;
+    return {
+      numero: "ejemplo",
+      tipo: datos.tipo,
+      mano: datos.mano,
+      nombre: datos.nombre || "Golpe de ejemplo",
+      vista3d: vista
+    };
+  }
+  var visorActual = null;
+  async function abrirVisor(golpe, opciones = {}) {
+    const vista = golpe?.vista3d?.cuadros ? golpe.vista3d : golpe?.cuadros ? golpe : null;
+    if (!vista?.cuadros?.length) throw new Error("El golpe no tiene ventana 3D");
+    cerrarVisor();
+    const titulo = tituloDe(golpe, vista);
+    const raiz = document.createElement("div");
+    raiz.id = "visor3d";
+    raiz.setAttribute("role", "dialog");
+    raiz.setAttribute("aria-label", "Vista demostrativa del golpe");
+    raiz.dataset.vista3d = "cargando";
+    raiz.innerHTML = plantilla(titulo);
+    document.body.appendChild(raiz);
+    document.body.classList.add("visor-abierto");
+    const ctl = { cerrar: () => cerrarVisor() };
+    visorActual = ctl;
+    raiz.querySelector("[data-cerrar]").onclick = () => cerrarVisor();
+    try {
+      const THREE = await cargarThree();
+      if (visorActual !== ctl) return;
+      const app = montar(THREE, raiz, vista, opciones);
+      ctl.cerrar = () => {
+        app.cerrar();
+        quitar(raiz);
+      };
+      visorActual = ctl;
+    } catch (e) {
+      const msg = raiz.querySelector(".visor-msg");
+      if (msg) msg.textContent = "No se pudo abrir la vista 3D: " + (e?.message || e);
+      console.error(e);
+    }
+  }
+  function cerrarVisor() {
+    visorActual?.cerrar?.();
+    visorActual = null;
+    quitar(document.getElementById("visor3d"));
+  }
+  function quitar(raiz) {
+    raiz?.remove();
+    if (!document.getElementById("visor3d")) document.body.classList.remove("visor-abierto");
+  }
+  function tituloDe(golpe, vista) {
+    const tipo = TIPOS[vista.tipo] || TIPOS[golpe?.tipo] || "Golpe";
+    if (vista.sintetico || golpe?.numero === "ejemplo") return `${tipo} de ejemplo \xB7 sint\xE9tico`;
+    const n = golpe?.numero != null ? ` #${golpe.numero}` : "";
+    return `${tipo}${n}`;
+  }
+  function plantilla(titulo) {
+    return `<div class="visor-barra">
+      <div class="visor-titulo"><b>${esc2(titulo)}</b><span class="visor-fase" data-fase-txt></span></div>
+      <button type="button" data-cerrar aria-label="Cerrar">\u2715</button>
+    </div>
+    <div class="visor-escena"><div class="visor-msg">Cargando la vista 3D\u2026</div><div class="visor-etiqs" data-etiqs></div></div>
+    <div class="visor-marcas" data-marcas></div>
+    <div class="visor-controles">
+      <button type="button" data-paso="-1" title="Cuadro anterior">\u23EE</button>
+      <button type="button" data-play class="principal">\u23F8</button>
+      <button type="button" data-paso="1" title="Cuadro siguiente">\u23ED</button>
+      <label>Velocidad <select data-vel>
+        <option value="0.25">0,25\xD7</option>
+        <option value="0.35" selected>0,35\xD7</option>
+        <option value="0.5">0,5\xD7</option>
+        <option value="1">1\xD7</option>
+      </select></label>
+      <label title="La c\xE1mara va de frente-izquierda a atr\xE1s-izquierda"><input type="checkbox" data-orbita checked> c\xE1mara autom\xE1tica</label>
+      <span class="visor-cuadro" data-cuadro></span>
+    </div>
+    <p class="visor-nota">${esc2(NOTA_HEURISTICA)}</p>`;
+  }
+  function esc2(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  }
+  function montar(THREE, raiz, vista, opciones) {
+    const escenaPts = vista.cuadros.map((c) => aEscenaLista(c.p));
+    const mano = vista.mano || "diestro";
+    const tipo = vista.tipo || "derecha";
+    const indices = vista.indices;
+    const n = escenaPts.length;
+    const suelo = nivelSuelo(escenaPts);
+    const poseImp = escenaPts[indices.impacto];
+    const cabezaImp = puntoRaqueta(poseImp, mano, UMBRALES_VISTA3D.largoRaquetaM);
+    const iPie = pieAtras(mano, tipo);
+    const holder = raiz.querySelector(".visor-escena");
+    holder.querySelector(".visor-msg")?.remove();
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    if ("outputColorSpace" in renderer && THREE.SRGBColorSpace) renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    renderer.setClearColor(2764339, 1);
+    holder.insertBefore(renderer.domElement, holder.firstChild);
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(2764339, 7, 16);
+    const camera = new THREE.PerspectiveCamera(34, 1, 0.05, 40);
+    scene.add(new THREE.AmbientLight(16777215, 0.72));
+    const sol = new THREE.DirectionalLight(16777215, 1.15);
+    sol.position.set(-1.6, 3.2, 2.4);
+    scene.add(sol);
+    const relleno = new THREE.DirectionalLight(13227240, 0.35);
+    relleno.position.set(2, 1.2, -1.5);
+    scene.add(relleno);
+    ponerCancha(THREE, scene, suelo);
+    const maniqui = crearManiqui(THREE, scene, mano);
+    const flecha = crearFlecha(THREE, scene, arcoRotacion(escenaPts, indices));
+    const pies = crearPies(THREE, scene, suelo);
+    const trazo2 = crearTrazo(THREE, scene);
+    const fantasma = crearRaqueta(THREE, scene, poseImp, cabezaImp, mano, 0.38);
+    const anillo = crearAnillo(THREE, scene, cabezaImp);
+    const estado2 = {
+      u: 0,
+      playing: !opciones.pausa,
+      vel: 0.35,
+      orbita: opciones.pausa ? false : true,
+      hold: 0,
+      vioImpacto: false,
+      vioFin: false,
+      tShow: 0,
+      azAuto: AZ_FRENTE,
+      azUser: 0,
+      radio: 3.9,
+      altura: 1.28,
+      pausaFija: opciones.pausa || "",
+      fps: vista.fps || 30
+    };
+    if (opciones.pausa === "preparacion") {
+      estado2.u = Math.max(0, indices.aceleracion - 1);
+      estado2.azAuto = 0.75;
+    }
+    if (opciones.pausa === "impacto") {
+      estado2.u = indices.impacto;
+      estado2.vioImpacto = true;
+      estado2.azAuto = 0.95;
+    }
+    if (opciones.pausa === "terminacion") {
+      estado2.u = indices.terminacion;
+      estado2.vioImpacto = true;
+      estado2.vioFin = true;
+      estado2.azAuto = 1.78;
+    }
+    if (opciones.auto) {
+      estado2.playing = true;
+      estado2.pausaFija = "";
+      estado2.orbita = true;
+    }
+    const marcas = raiz.querySelector("[data-marcas]");
+    marcas.innerHTML = (vista.indicaciones ?? []).map((m) => `<span class="chip ${m.cumple ? "ok" : "no"}" title="${esc2(m.detalle)}"><i></i>${esc2(m.texto)}</span>`).join("");
+    const capa = raiz.querySelector("[data-etiqs]");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    capa.appendChild(svg);
+    const etiqEls = /* @__PURE__ */ new Map();
+    for (const m of vista.indicaciones ?? []) {
+      const d = document.createElement("div");
+      d.className = "etiq " + (m.cumple ? "ok" : "no");
+      d.textContent = m.texto;
+      d.hidden = true;
+      capa.appendChild(d);
+      const linea = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      linea.setAttribute("class", m.cumple ? "ok" : "no");
+      svg.appendChild(linea);
+      etiqEls.set(m.clave, { m, d, linea });
+    }
+    const btnPlay = raiz.querySelector("[data-play]");
+    const velSel = raiz.querySelector("[data-vel]");
+    const orbita = raiz.querySelector("[data-orbita]");
+    btnPlay.onclick = () => {
+      if (!estado2.playing && estado2.u >= n - 1.01 && estado2.vioFin) {
+        estado2.u = 0;
+        estado2.vioImpacto = false;
+        estado2.vioFin = false;
+        estado2.hold = 0;
+        estado2.tShow = 0;
+      }
+      estado2.playing = !estado2.playing;
+      estado2.pausaFija = "";
+      if (estado2.playing) estado2.hold = 0;
+      pintarPlay();
+    };
+    velSel.onchange = () => {
+      estado2.vel = parseFloat(velSel.value) || 0.35;
+    };
+    orbita.onchange = () => {
+      estado2.orbita = orbita.checked;
+    };
+    raiz.querySelectorAll("[data-paso]").forEach((b) => b.onclick = () => {
+      estado2.playing = false;
+      estado2.hold = 0;
+      estado2.pausaFija = "manual";
+      estado2.u = Math.max(0, Math.min(n - 1, Math.round(estado2.u) + parseInt(b.dataset.paso, 10)));
+      pintarPlay();
+    });
+    const tecla = (e) => {
+      if (e.key === "Escape") cerrarVisor();
+      else if (e.key === " ") {
+        e.preventDefault();
+        btnPlay.click();
+      } else if (e.key === "ArrowRight") raiz.querySelector('[data-paso="1"]').click();
+      else if (e.key === "ArrowLeft") raiz.querySelector('[data-paso="-1"]').click();
+    };
+    window.addEventListener("keydown", tecla);
+    const lienzo2 = renderer.domElement;
+    lienzo2.addEventListener("pointerdown", (e) => {
+      arrastre.activo = true;
+      arrastre.x = e.clientX;
+      arrastre.y = e.clientY;
+      lienzo2.setPointerCapture?.(e.pointerId);
+    });
+    lienzo2.addEventListener("pointerup", () => {
+      arrastre.activo = false;
+    });
+    lienzo2.addEventListener("pointercancel", () => {
+      arrastre.activo = false;
+    });
+    lienzo2.addEventListener("pointermove", (e) => {
+      if (!arrastre.activo) return;
+      estado2.azUser += (e.clientX - arrastre.x) * 75e-4;
+      estado2.altura = Math.max(0.4, Math.min(2.1, estado2.altura - (e.clientY - arrastre.y) * 6e-3));
+      arrastre.x = e.clientX;
+      arrastre.y = e.clientY;
+    });
+    lienzo2.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      estado2.radio = Math.max(1.5, Math.min(6, estado2.radio + e.deltaY * 2e-3));
+    }, { passive: false });
+    const arrastre = { activo: false, x: 0, y: 0 };
+    const ro = new ResizeObserver(() => ajustar());
+    ro.observe(holder);
+    function ajustar() {
+      const w = holder.clientWidth || 640, h = holder.clientHeight || 480;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / Math.max(1, h);
+      camera.updateProjectionMatrix();
+    }
+    ajustar();
+    let frame = 0, vivo = true, ultimo = performance.now();
+    function bucle(ahora) {
+      if (!vivo) return;
+      frame = requestAnimationFrame(bucle);
+      const dt = Math.min(0.05, (ahora - ultimo) / 1e3);
+      ultimo = ahora;
+      avanzar(estado2, dt, indices, n);
+      if (estado2.orbita && !estado2.pausaFija) {
+        const p = Math.min(1, estado2.tShow / 7.4);
+        const s = 0.5 - 0.5 * Math.cos(Math.PI * p);
+        estado2.azAuto = AZ_FRENTE + (AZ_ATRAS - AZ_FRENTE) * s;
+      }
+      const az = estado2.azAuto + estado2.azUser;
+      camera.position.set(Math.sin(az) * estado2.radio, estado2.altura, Math.cos(az) * estado2.radio);
+      camera.lookAt(0, 0.08, 0.04);
+      const pose = poseEn(escenaPts, estado2.u);
+      actualizarManiqui(THREE, maniqui, pose);
+      const modo2 = modoEtiquetas(estado2, indices);
+      flecha.visible = modo2 === "preparacion" || modo2 === "aceleracion";
+      pies.visible = modo2 === "preparacion";
+      if (pies.visible) ponerPies(pies, pose, suelo);
+      const pts = puntosTrazo(escenaPts, estado2.u, mano);
+      actualizarTrazo(THREE, trazo2, pts);
+      const mostrarContacto = modo2 === "impacto";
+      fantasma.visible = mostrarContacto;
+      anillo.visible = mostrarContacto;
+      if (anillo.visible) anillo.quaternion.copy(camera.quaternion);
+      ponerEtiquetas(etiqEls, modo2, pose, cabezaImp, iPie, camera, holder, THREE);
+      const fase = faseDe(estado2.u, indices);
+      raiz.querySelector("[data-fase-txt]").textContent = NOMBRES_FASE[fase] || "";
+      raiz.dataset.fase = modo2 === "impacto" || modo2 === "terminacion" ? modo2 : fase;
+      raiz.dataset.vista3d = "lista";
+      const iTxt = Math.round(estado2.u) + 1;
+      raiz.querySelector("[data-cuadro]").textContent = `cuadro ${iTxt}/${n}`;
+      pintarPlay();
+      renderer.render(scene, camera);
+    }
+    function pintarPlay() {
+      btnPlay.textContent = estado2.playing && estado2.hold <= 0 ? "\u23F8" : "\u25B6";
+      btnPlay.setAttribute("aria-label", estado2.playing && estado2.hold <= 0 ? "Pausa" : "Reproducir");
+    }
+    frame = requestAnimationFrame(bucle);
+    return {
+      cerrar() {
+        vivo = false;
+        cancelAnimationFrame(frame);
+        window.removeEventListener("keydown", tecla);
+        ro.disconnect();
+        scene.traverse((o) => {
+          o.geometry?.dispose?.();
+        });
+        renderer.dispose();
+      }
+    };
+  }
+  function avanzar(estado2, dt, indices, n) {
+    if (estado2.pausaFija && !estado2.playing) return;
+    if (estado2.playing || estado2.hold > 0) estado2.tShow += dt;
+    if (estado2.hold > 0) {
+      estado2.hold -= dt;
+      if (estado2.hold > 0) return;
+      estado2.hold = 0;
+      if (estado2.vioFin) estado2.playing = false;
+      return;
+    }
+    if (!estado2.playing) return;
+    const antes = estado2.u;
+    estado2.u += dt * estado2.vel * (estado2.fps || 30);
+    if (!estado2.vioImpacto && antes < indices.impacto && estado2.u >= indices.impacto) {
+      estado2.u = indices.impacto;
+      estado2.vioImpacto = true;
+      estado2.hold = HOLD_IMPACTO;
+      return;
+    }
+    if (!estado2.vioFin && estado2.u >= indices.terminacion) {
+      estado2.u = indices.terminacion;
+      estado2.vioFin = true;
+      estado2.hold = HOLD_FIN;
+      return;
+    }
+    if (estado2.u > n - 1) {
+      estado2.u = n - 1;
+      estado2.playing = false;
+    }
+  }
+  function modoEtiquetas(estado2, indices) {
+    const i = Math.round(estado2.u);
+    if (i < indices.aceleracion) return "preparacion";
+    const quieto = estado2.hold > 0 || !estado2.playing;
+    if (quieto && i === indices.impacto) return "impacto";
+    if (quieto && i === indices.terminacion) return "terminacion";
+    if (i < indices.impacto) return "aceleracion";
+    return "swing";
+  }
+  function poseEn(escena, u) {
+    const n = escena.length;
+    const x = Math.max(0, Math.min(n - 1, u));
+    const i = Math.floor(x), f = x - i;
+    if (f < 1e-4 || i >= n - 1) return escena[Math.min(i, n - 1)];
+    return escena[i].map((p, k) => {
+      const q2 = escena[i + 1][k];
+      return [p[0] + (q2[0] - p[0]) * f, p[1] + (q2[1] - p[1]) * f, p[2] + (q2[2] - p[2]) * f];
+    });
+  }
+  function nivelSuelo(escena) {
+    let m = 0;
+    for (const f of escena) m = Math.min(m, f[LM.tobilloI][1], f[LM.tobilloD][1], f[LM.pieI][1], f[LM.pieD][1]);
+    return m - 0.02;
+  }
+  function v3(THREE, p) {
+    return new THREE.Vector3(p[0], p[1], p[2]);
+  }
+  var HUESOS2 = [
+    ["cadera", "pecho", 0.07],
+    [LM.hombroI, LM.codoI, 0.038],
+    [LM.codoI, LM.munecaI, 0.032],
+    [LM.hombroD, LM.codoD, 0.038],
+    [LM.codoD, LM.munecaD, 0.032],
+    [LM.caderaI, LM.rodillaI, 0.052],
+    [LM.rodillaI, LM.tobilloI, 0.04],
+    [LM.caderaD, LM.rodillaD, 0.052],
+    [LM.rodillaD, LM.tobilloD, 0.04],
+    [LM.tobilloI, LM.pieI, 0.024],
+    [LM.tobilloD, LM.pieD, 0.024]
+  ];
+  var ARTICULACIONES2 = [LM.hombroI, LM.hombroD, LM.codoI, LM.codoD, LM.munecaI, LM.munecaD, LM.caderaI, LM.caderaD, LM.rodillaI, LM.rodillaD, LM.tobilloI, LM.tobilloD];
+  function materialBlanco(THREE) {
+    return new THREE.MeshStandardMaterial({ color: 16119284, roughness: 0.48, metalness: 0.02 });
+  }
+  function crearManiqui(THREE, scene, mano) {
+    const blanco = materialBlanco(THREE);
+    const brillo = new THREE.MeshStandardMaterial({ color: 16742981, emissive: 16730911, emissiveIntensity: 0.9, roughness: 0.32 });
+    const iDom = munecaDominante(mano);
+    const huesos = HUESOS2.map(([, , radio]) => {
+      const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radio, 0.2, 2, 8), blanco);
+      mesh.userData = { largo: 0.2, radio };
+      scene.add(mesh);
+      return mesh;
+    });
+    const bolas = ARTICULACIONES2.map((idx) => {
+      const r = idx === iDom ? 0.05 : 0.034;
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), idx === iDom ? brillo : blanco);
+      scene.add(mesh);
+      return mesh;
+    });
+    const cabeza = new THREE.Mesh(new THREE.SphereGeometry(0.092, 20, 16), blanco);
+    const nariz = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 10), blanco);
+    const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 12), new THREE.MeshStandardMaterial({ color: 16775149, roughness: 0.4 }));
+    scene.add(cabeza, nariz, pelvis);
+    return { huesos, bolas, cabeza, nariz, pelvis, blanco };
+  }
+  function pack(pose) {
+    const mid2 = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    const cadera = mid2(pose[LM.caderaI], pose[LM.caderaD]);
+    const pecho = mid2(pose[LM.hombroI], pose[LM.hombroD]);
+    const orejas = mid2(pose[7], pose[8]);
+    orejas[1] += 0.035;
+    return { pose, cadera, pecho, cabeza: orejas };
+  }
+  function leer(id, pk) {
+    if (id === "cadera") return pk.cadera;
+    if (id === "pecho") return pk.pecho;
+    return pk.pose[id];
+  }
+  function actualizarManiqui(THREE, maniqui, pose) {
+    const pk = pack(pose);
+    const up = new THREE.Vector3(0, 1, 0);
+    HUESOS2.forEach(([a, b, radio], k) => {
+      const mesh = maniqui.huesos[k];
+      const pa = new THREE.Vector3(...leer(a, pk)), pb = new THREE.Vector3(...leer(b, pk));
+      const dist4 = Math.max(0.02, pa.distanceTo(pb));
+      const r = Math.min(radio, dist4 * 0.34);
+      const largo2 = Math.max(1e-3, dist4 - 2 * r);
+      if (Math.abs(largo2 - mesh.userData.largo) > 0.015 || Math.abs(r - mesh.userData.radio) > 5e-3) {
+        mesh.geometry.dispose();
+        mesh.geometry = new THREE.CapsuleGeometry(r, largo2, 2, 8);
+        mesh.userData.largo = largo2;
+        mesh.userData.radio = r;
+      }
+      mesh.position.copy(pa).add(pb).multiplyScalar(0.5);
+      const dir = pb.clone().sub(pa);
+      if (dir.lengthSq() > 1e-8) mesh.quaternion.setFromUnitVectors(up, dir.normalize());
+    });
+    ARTICULACIONES2.forEach((idx, k) => maniqui.bolas[k].position.set(...pose[idx]));
+    maniqui.cabeza.position.set(...pk.cabeza);
+    const nariz = pose[LM.nariz];
+    const dx = nariz[0] - pk.cabeza[0], dy = nariz[1] - pk.cabeza[1], dz = nariz[2] - pk.cabeza[2];
+    const ln = Math.hypot(dx, dy, dz) || 1;
+    maniqui.nariz.position.set(pk.cabeza[0] + dx / ln * 0.1, pk.cabeza[1] + dy / ln * 0.1, pk.cabeza[2] + dz / ln * 0.1);
+    maniqui.pelvis.position.set(...pk.cadera);
+  }
+  function ponerCancha(THREE, scene, suelo) {
+    const piso = new THREE.Mesh(
+      new THREE.CircleGeometry(8, 48),
+      new THREE.MeshStandardMaterial({ color: 2303532, roughness: 1 })
+    );
+    piso.rotation.x = -Math.PI / 2;
+    piso.position.y = suelo;
+    scene.add(piso);
+    const y = suelo + 8e-3;
+    const seg = (x1, z1, x2, z2) => [x1, y, z1, x2, y, z2];
+    const ancho = 4.11, fondo = -0.55, servicio = 5.4, red = 6.6;
+    const datos = [
+      ...seg(-ancho, fondo, ancho, fondo),
+      ...seg(-ancho, fondo, -ancho, red),
+      ...seg(ancho, fondo, ancho, red),
+      ...seg(-ancho, servicio, ancho, servicio),
+      ...seg(0, servicio, 0, red),
+      ...seg(-ancho * 0.5, fondo, -ancho * 0.5, fondo + 0.7),
+      ...seg(ancho * 0.5, fondo, ancho * 0.5, fondo + 0.7)
+    ];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(datos, 3));
+    scene.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 16777215, transparent: true, opacity: 0.16 })));
+  }
+  function crearFlecha(THREE, scene, arco) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 8843180, transparent: true, opacity: 0.92 });
+    for (let i = 0; i < arco.puntos.length; i += 1) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? 0.016 : 0.022, 8, 6), mat);
+      s.position.set(...arco.puntos[i]);
+      g.add(s);
+    }
+    const a = arco.puntos[arco.puntos.length - 2], b = arco.puntos[arco.puntos.length - 1];
+    const cono = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.11, 10), mat);
+    cono.position.set(...b);
+    const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+    cono.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    g.add(cono);
+    scene.add(g);
+    return g;
+  }
+  function crearPies(THREE, scene, suelo) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 4054148, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    for (let i = 0; i < 2; i++) {
+      const c = new THREE.Mesh(new THREE.CircleGeometry(0.2, 28), mat);
+      c.rotation.x = -Math.PI / 2;
+      c.position.y = suelo + 0.02;
+      g.add(c);
+    }
+    scene.add(g);
+    return g;
+  }
+  function ponerPies(grupo, pose, suelo) {
+    [LM.pieI, LM.pieD].forEach((idx, k) => {
+      const p = pose[idx];
+      grupo.children[k].position.set(p[0], suelo + 0.02, p[2]);
+    });
+  }
+  function crearTrazo(THREE, scene) {
+    const mat = new THREE.MeshBasicMaterial({ color: 16742936 });
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    return mesh;
+  }
+  function puntosTrazo(escena, u, mano) {
+    const largo2 = UMBRALES_VISTA3D.largoRaquetaM;
+    const pts = [];
+    const ultimo = Math.min(escena.length - 1, Math.floor(u));
+    for (let i = 0; i <= ultimo; i++) pts.push(puntoRaqueta(escena[i], mano, largo2));
+    const cur = puntoRaqueta(poseEn(escena, u), mano, largo2);
+    const prev = pts[pts.length - 1];
+    if (!prev || Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) > 4e-3) pts.push(cur);
+    return pts;
+  }
+  function actualizarTrazo(THREE, mesh, pts) {
+    if (pts.length < 2) {
+      mesh.visible = false;
+      return;
+    }
+    const limpios = [pts[0]];
+    for (const p of pts) {
+      const q2 = limpios[limpios.length - 1];
+      if (Math.hypot(p[0] - q2[0], p[1] - q2[1], p[2] - q2[2]) > 8e-3) limpios.push(p);
+    }
+    if (limpios.length < 2) {
+      mesh.visible = false;
+      return;
+    }
+    const curva = new THREE.CatmullRomCurve3(limpios.map((p) => v3(THREE, p)));
+    mesh.geometry.dispose();
+    mesh.geometry = new THREE.TubeGeometry(curva, Math.max(8, limpios.length * 2), 0.011, 5, false);
+    mesh.visible = true;
+  }
+  function crearRaqueta(THREE, scene, pose, cabeza, mano, opacidad) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: 16317180, transparent: true, opacity: opacidad, depthWrite: false });
+    const mun = pose[munecaDominante(mano)];
+    const mangoFin = [
+      mun[0] + (cabeza[0] - mun[0]) * 0.42,
+      mun[1] + (cabeza[1] - mun[1]) * 0.42,
+      mun[2] + (cabeza[2] - mun[2]) * 0.42
+    ];
+    const dist4 = Math.hypot(mangoFin[0] - mun[0], mangoFin[1] - mun[1], mangoFin[2] - mun[2]);
+    const mango = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, Math.max(0.05, dist4 - 0.03), 2, 6), mat);
+    mango.position.set(
+      (mun[0] + mangoFin[0]) / 2,
+      (mun[1] + mangoFin[1]) / 2,
+      (mun[2] + mangoFin[2]) / 2
+    );
+    const dir = new THREE.Vector3(mangoFin[0] - mun[0], mangoFin[1] - mun[1], mangoFin[2] - mun[2]).normalize();
+    mango.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const aro = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.01, 8, 22), mat);
+    aro.position.set(...cabeza);
+    aro.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().normalize());
+    g.add(mango, aro);
+    g.visible = false;
+    scene.add(g);
+    return g;
+  }
+  function crearAnillo(THREE, scene, cabeza) {
+    const mesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.13, 8e-3, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 16436245, transparent: true, opacity: 0.95 })
+    );
+    mesh.position.set(...cabeza);
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  }
+  function ponerEtiquetas(mapa, modo2, pose, cabezaImp, iPie, camera, holder, THREE) {
+    const w = holder.clientWidth || 1, h = holder.clientHeight || 1;
+    const cadera = [(pose[LM.caderaI][0] + pose[LM.caderaD][0]) / 2, (pose[LM.caderaI][1] + pose[LM.caderaD][1]) / 2, (pose[LM.caderaI][2] + pose[LM.caderaD][2]) / 2];
+    const ancla = {
+      muneca: cabezaImp,
+      pelvis: cadera,
+      nariz: pose[LM.nariz],
+      pie: pose[iPie]
+    };
+    const off = { delante: [56, -36], peso: [40, 48], cabeza: [36, -58], rotacion: [48, -24], pie: [28, 8] };
+    for (const { m, d, linea } of mapa.values()) {
+      const ver = m.momento === modo2;
+      d.hidden = !ver;
+      linea.style.display = ver ? "" : "none";
+      if (!ver) continue;
+      const p = ancla[m.ancla] || cadera;
+      const s = proyectar(THREE, p, camera, w, h);
+      if (s.z > 1) {
+        d.hidden = true;
+        linea.style.display = "none";
+        continue;
+      }
+      const o = off[m.clave] || [40, -20];
+      const lado = s.x > w * 0.62 ? -1 : 1;
+      let lx = s.x + o[0] * lado;
+      let ly = s.y + o[1];
+      lx = Math.max(8, Math.min(w - 168, lx));
+      ly = Math.max(8, Math.min(h - 36, ly));
+      d.style.transform = `translate(${lx}px, ${ly}px)`;
+      linea.setAttribute("x1", s.x);
+      linea.setAttribute("y1", s.y);
+      linea.setAttribute("x2", lx + (lado > 0 ? 0 : 150));
+      linea.setAttribute("y2", ly + 14);
+    }
+  }
+  function proyectar(THREE, p, camera, w, h) {
+    const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+    return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h, z: v.z };
+  }
+
   // src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
@@ -3162,6 +4459,8 @@
     if (det.rostros.length) stats.conRostro++;
     const g = detector.agregar(f);
     if (g && g.tipo !== "otro") {
+      const crudos = ventanaDesdeBuffer(detector.buf, g.t);
+      if (crudos.length >= 4) g.vista3d = prepararVista3d({ cuadros: crudos, tImpacto: g.t, mano: op.mano, tipo: g.tipo });
       g.tVideo = +(g.t * lento).toFixed(2);
       g.miniaturas = Object.fromEntries(Object.entries(g.miniT).map(([fz, tt]) => [fz, miniatura(tt * lento)]));
       delete g.miniT;
@@ -3260,6 +4559,7 @@
     const aviso = g.dudoso ? `<p class="aviso">\u26A0 Lo analizo como ${TIPOS[g.tipo].toLowerCase()} porque lo elegiste, pero la detecci\xF3n autom\xE1tica ${g.auto ? "dec\xEDa <b>" + TIPOS[g.auto].toLowerCase() + "</b>" : "no lo reconoci\xF3 como golpe"}.</p>` : "";
     const d = g.duraciones;
     caja.innerHTML = `<h3>${TIPOS[g.tipo]} #${g.numero} <small>${g.dudoso ? "elegido a mano" : op.golpe === "auto" ? "reconocido autom\xE1ticamente" : "elegido a mano"} \xB7 impacto por ${g.fuenteImpacto} \xB7 ${g.fps} fps \xB7 t = ${g.tVideo ?? g.t} s \xB7 prep ${d.preparacion}s${d.carga != null ? " \xB7 carga " + d.carga + "s" : ""} \xB7 ${fasesDe(g.tipo) === fases && d.carga != null ? "aceleraci\xF3n" : "swing"} ${d.swing}s \xB7 term ${d.terminacion}s</small></h3>
+    <div class="controles">${htmlBoton3d(g)}</div>
     ${aviso}<div class="tira" style="grid-template-columns:repeat(${fases.length},1fr)">${tira}</div>
     <table class="metricas"><thead><tr><th>Medida</th><th>T\xFA</th><th>Referencia</th><th></th></tr></thead><tbody>${filas}</tbody></table><p class="fuente">${AVISO_GENERAL} ${SIN_JUICIO}</p>`;
   }
@@ -3272,7 +4572,7 @@
     const tipos = [...new Set(s.golpes.map((g) => g.tipo))];
     caja.innerHTML = tipos.map((tipo) => {
       const cols = refsDe(tipo).slice(0, 7), gs = s.golpes.filter((g) => g.tipo === tipo);
-      return `<h3>${TIPOS[tipo] ?? tipo} <small>${gs.length} golpe(s)</small></h3><table class="metricas"><thead><tr><th>#</th><th>hora</th><th>t video</th>${cols.map((r) => `<th title="${r.nombre}">${r.nombre.split(" ").slice(0, 3).join(" ")}</th>`).join("")}</tr></thead><tbody>` + gs.map((g) => `<tr><td>${g.numero}${g.dudoso ? " \u26A0" : ""}</td><td>${g.hora}</td><td>${g.tVideo ?? g.t}</td>${cols.map((r) => `<td class="num ${evaluar(g.metricas[r.clave], r)}">${fmt(g.metricas[r.clave], r.unidad)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+      return `<h3>${TIPOS[tipo] ?? tipo} <small>${gs.length} golpe(s)</small></h3><table class="metricas"><thead><tr><th>#</th><th>hora</th><th>t video</th>${cols.map((r) => `<th title="${r.nombre}">${r.nombre.split(" ").slice(0, 3).join(" ")}</th>`).join("")}</tr></thead><tbody>` + gs.map((g) => `<tr><td>${g.numero}${g.dudoso ? " \u26A0" : ""}<div>${htmlBoton3d(g)}</div></td><td>${g.hora}</td><td>${g.tVideo ?? g.t}</td>${cols.map((r) => `<td class="num ${evaluar(g.metricas[r.clave], r)}">${fmt(g.metricas[r.clave], r.unidad)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
     }).join("");
   }
   function opcionesProgreso() {
@@ -3281,8 +4581,8 @@
     if (actual) sel.value = actual;
   }
   function renderProgreso() {
-    const [tipo, clave] = ($("#metricaProgreso").value || "derecha|" + refsGolpe.derecha[0].clave).split("|");
-    const r = refsDe(tipo).find((x) => x.clave === clave) ?? refsDe(tipo)[0];
+    const [tipo, clave2] = ($("#metricaProgreso").value || "derecha|" + refsGolpe.derecha[0].clave).split("|");
+    const r = refsDe(tipo).find((x) => x.clave === clave2) ?? refsDe(tipo)[0];
     const golpes = (historial.actual?.golpes ?? []).filter((g) => (g.tipo ?? "derecha") === tipo);
     graficaLinea($("#graficaSesion"), golpes.map((g) => g.metricas[r.clave]), { titulo: `${TIPOS[tipo]} \xB7 ${r.nombre} \u2014 golpe a golpe (sesi\xF3n actual)`, unidad: r.unidad, rango: r.rango });
     const ses = historial.sesiones.filter((s) => s.golpes.some((g) => (g.tipo ?? "derecha") === tipo));
@@ -3534,6 +4834,19 @@
     if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch((e) => console.warn("service worker:", e.message));
   }
+  function golpePorNumero(n) {
+    const num = Number(n);
+    return (historial.actual?.golpes ?? []).find((g) => g.numero === num) || (ultimoGolpe?.numero === num ? ultimoGolpe : null);
+  }
+  document.body.addEventListener("click", (ev) => {
+    const b = ev.target.closest?.(".btn-3d");
+    if (!b || b.disabled) return;
+    const g = golpePorNumero(b.dataset.n);
+    if (g?.vista3d) abrirVisor(g).catch((e) => estado("Vista 3D: " + e.message));
+  });
+  $("#btnEjemplo3d").onclick = () => cargarEjemplo().then((g) => abrirVisor(g)).catch((e) => estado("Vista 3D: " + e.message));
+  window.__tenis.abrirVisor = abrirVisor;
+  window.__tenis.cargarEjemplo = cargarEjemplo;
   if (q.get("cuadro")) $("#cuadroACuadro").checked = true;
   for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if (q.get(k) != null) {
     const v = q.get(k);
@@ -3544,6 +4857,7 @@
     $("#velocidadVideo").value = q.get("vel") || "1";
     fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message));
   }
+  if (q.get("vista3d") === "ejemplo") cargarEjemplo().then((g) => abrirVisor(g, { pausa: q.get("pausa") || "", auto: q.get("auto") === "1" })).catch((e) => estado("Vista 3D: " + e.message));
   if (q.get("camara")) usarCamara();
   if (q.get("yt")) {
     $("#ytEnlace").value = q.get("yt");
