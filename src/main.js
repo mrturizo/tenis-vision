@@ -9,6 +9,8 @@ import { graficaLinea } from "./graficas.js";
 import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
 import { VistaMovil } from "./movil.js";
 import { VistaAnalisis, OPCIONES_ETIQUETA } from "./analisis.js";
+import { prepararVista3d, ventanaDesdeBuffer } from "./vista3d.js";
+import { abrirVisor, cargarEjemplo, htmlBoton3d } from "./visor3d.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -314,6 +316,10 @@ function procesarCuadro(t) {
   stats.cuadros++; if (det.pose) stats.conPose++; if (det.pelota) stats.conPelota++; if (det.pelotaMedida) stats.conPelotaMedida++; if (det.raqueta) { stats.conRaqueta++; if (det.raqueta.origen === "seguida") stats.conRaquetaSeguida = (stats.conRaquetaSeguida ?? 0) + 1; if (det.raqueta.punta) stats.conPunta = (stats.conPunta ?? 0) + 1; } if (det.rostros.length) stats.conRostro++;
   const g = detector.agregar(f);
   if (g && g.tipo !== "otro") {
+    // Ventana 3D para la vista demostrativa. El modo pared, cuando se una, puede
+    // armar la misma `vista3d` y llamar a abrirVisor(golpe).
+    const crudos = ventanaDesdeBuffer(detector.buf, g.t);
+    if (crudos.length >= 4) g.vista3d = prepararVista3d({ cuadros: crudos, tImpacto: g.t, mano: op.mano, tipo: g.tipo });
     g.tVideo = +(g.t * lento).toFixed(2);
     g.miniaturas = Object.fromEntries(Object.entries(g.miniT).map(([fz, tt]) => [fz, miniatura(tt * lento)]));
     delete g.miniT;
@@ -383,6 +389,7 @@ function renderUltimo(g) {
   const aviso = g.dudoso ? `<p class="aviso">⚠ Lo analizo como ${TIPOS[g.tipo].toLowerCase()} porque lo elegiste, pero la detección automática ${g.auto ? "decía <b>" + TIPOS[g.auto].toLowerCase() + "</b>" : "no lo reconoció como golpe"}.</p>` : "";
   const d = g.duraciones;
   caja.innerHTML = `<h3>${TIPOS[g.tipo]} #${g.numero} <small>${g.dudoso ? "elegido a mano" : op.golpe === "auto" ? "reconocido automáticamente" : "elegido a mano"} · impacto por ${g.fuenteImpacto} · ${g.fps} fps · t = ${g.tVideo ?? g.t} s · prep ${d.preparacion}s${d.carga != null ? " · carga " + d.carga + "s" : ""} · ${fasesDe(g.tipo) === fases && d.carga != null ? "aceleración" : "swing"} ${d.swing}s · term ${d.terminacion}s</small></h3>
+    <div class="controles">${htmlBoton3d(g)}</div>
     ${aviso}<div class="tira" style="grid-template-columns:repeat(${fases.length},1fr)">${tira}</div>
     <table class="metricas"><thead><tr><th>Medida</th><th>Tú</th><th>Referencia</th><th></th></tr></thead><tbody>${filas}</tbody></table><p class="fuente">${AVISO_GENERAL} ${SIN_JUICIO}</p>`;
 }
@@ -394,7 +401,7 @@ function renderHistorial() {
   caja.innerHTML = tipos.map((tipo) => {
     const cols = refsDe(tipo).slice(0, 7), gs = s.golpes.filter((g) => g.tipo === tipo);
     return `<h3>${TIPOS[tipo] ?? tipo} <small>${gs.length} golpe(s)</small></h3><table class="metricas"><thead><tr><th>#</th><th>hora</th><th>t video</th>${cols.map((r) => `<th title="${r.nombre}">${r.nombre.split(" ").slice(0, 3).join(" ")}</th>`).join("")}</tr></thead><tbody>` +
-      gs.map((g) => `<tr><td>${g.numero}${g.dudoso ? " ⚠" : ""}</td><td>${g.hora}</td><td>${g.tVideo ?? g.t}</td>${cols.map((r) => `<td class="num ${evaluar(g.metricas[r.clave], r)}">${fmt(g.metricas[r.clave], r.unidad)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+      gs.map((g) => `<tr><td>${g.numero}${g.dudoso ? " ⚠" : ""}<div>${htmlBoton3d(g)}</div></td><td>${g.hora}</td><td>${g.tVideo ?? g.t}</td>${cols.map((r) => `<td class="num ${evaluar(g.metricas[r.clave], r)}">${fmt(g.metricas[r.clave], r.unidad)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
   }).join("");
 }
 
@@ -544,10 +551,26 @@ if (WEB && "serviceWorker" in navigator && location.protocol.startsWith("http"))
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch((e) => console.warn("service worker:", e.message));
 }
 
+// Vista demostrativa 3D. ?vista3d=ejemplo&pausa=impacto|terminacion  o  &auto=1
+function golpePorNumero(n) {
+  const num = Number(n);
+  return (historial.actual?.golpes ?? []).find((g) => g.numero === num) || (ultimoGolpe?.numero === num ? ultimoGolpe : null);
+}
+document.body.addEventListener("click", (ev) => {
+  const b = ev.target.closest?.(".btn-3d");
+  if (!b || b.disabled) return;
+  const g = golpePorNumero(b.dataset.n);
+  if (g?.vista3d) abrirVisor(g).catch((e) => estado("Vista 3D: " + e.message));
+});
+$("#btnEjemplo3d").onclick = () => cargarEjemplo().then((g) => abrirVisor(g)).catch((e) => estado("Vista 3D: " + e.message));
+window.__tenis.abrirVisor = abrirVisor;
+window.__tenis.cargarEjemplo = cargarEjemplo;
+
 // Automatización para pruebas: ?video=URL&vel=1
 if (q.get("cuadro")) $("#cuadroACuadro").checked = true;
 for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if (q.get(k) != null) { const v = q.get(k); op[k] = OPS_BOOL.includes(k) ? v !== "0" : isNaN(+v) ? v : +v; }
 if (q.get("golpe")) $("#golpe").value = op.golpe;
 if (q.get("video")) { $("#velocidadVideo").value = q.get("vel") || "1"; fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message)); }
+if (q.get("vista3d") === "ejemplo") cargarEjemplo().then((g) => abrirVisor(g, { pausa: q.get("pausa") || "", auto: q.get("auto") === "1" })).catch((e) => estado("Vista 3D: " + e.message));
 if (q.get("camara")) usarCamara();
 if (q.get("yt")) { $("#ytEnlace").value = q.get("yt"); const esperar = setInterval(() => { if (servidor) { clearInterval(esperar); if (servidor.ytdlp) analizarYouTube(); } }, 300); }

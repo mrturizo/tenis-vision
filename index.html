@@ -77,6 +77,34 @@
     .escenario{ aspect-ratio:auto; min-height:200px; } #lienzo{ width:100%; height:auto; }
   }
   .controles.yt.web-off #ytEnlace, .controles.yt.web-off #ytBoton{ display:none; }
+  button.btn-3d { font-weight: 700; }
+  body.visor-abierto { overflow: hidden; }
+  #visor3d { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: #2a2e33; color: #f8fafc; }
+  #visor3d .visor-barra { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  #visor3d .visor-titulo { flex: 1; min-width: 0; font-size: 15px; }
+  #visor3d .visor-fase { display: block; color: #facc15; font-weight: 700; font-size: 13px; margin-top: 2px; }
+  #visor3d .visor-escena { position: relative; flex: 1; min-height: 220px; }
+  #visor3d canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  #visor3d .visor-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #cbd5e1; }
+  #visor3d .visor-msg[hidden] { display: none; }
+  #visor3d .visor-etiqs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  #visor3d .visor-etiqs svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #visor3d .etiq { position: absolute; left: 0; top: 0; font-size: 13px; font-weight: 750; line-height: 1.25; padding: 4px 8px; border-radius: 8px; background: rgba(15, 18, 22, .84); max-width: 168px; }
+  #visor3d .etiq.ok { color: #4ade80; } #visor3d .etiq.no { color: #fbbf24; }
+  #visor3d .visor-etiqs line { stroke-width: 1.5; }
+  #visor3d .visor-etiqs line.ok { stroke: #4ade80; } #visor3d .visor-etiqs line.no { stroke: #fbbf24; }
+  #visor3d .visor-marcas { display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px 2px; }
+  #visor3d .chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; border-radius: 999px; padding: 4px 8px; font-size: 12px; background: #1c2128; }
+  #visor3d .chip i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+  #visor3d .chip.ok { color: #4ade80; } #visor3d .chip.no { color: #fbbf24; }
+  #visor3d .visor-controles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; }
+  #visor3d .visor-controles label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+  #visor3d .visor-cuadro { color: #94a3b8; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #visor3d .visor-nota { margin: 0; padding: 2px 10px 10px; color: #94a3b8; font-size: 11px; line-height: 1.35; }
+  @media (max-width: 640px) {
+    #visor3d .visor-nota { font-size: 10px; }
+    #visor3d .etiq { font-size: 12px; max-width: 148px; }
+  }
   @media (max-width:640px){
     main > section.caja:first-child{ display:flex; flex-direction:column; }
     main > section.caja:first-child > .escenario, main > section.caja:first-child > #contadores, main > section.caja:first-child > .vis{ order:-1; margin-bottom:8px; }
@@ -97,6 +125,7 @@
       <label class="boton" for="archivo">🎬 Analizar video</label><input type="file" id="archivo" accept="video/*">
       <button id="btnGrabar" disabled title="Graba la cámara (o el análisis con dibujo) y guarda el video">⏺ Grabar</button>
       <button id="btnDemo" title="Video de ejemplo de Coldeportes (CC BY-SA 2.5 CO)">▶ Demo</button>
+      <button id="btnEjemplo3d" type="button" title="Maniquí 3D de un golpe sintético, sin video">🧊 Ver golpe de ejemplo</button>
       <button id="btnPausa">⏯</button>
       <label style="font-size:13px" title="Procesa todos los cuadros del video: más preciso en computadores lentos"><input type="checkbox" id="cuadroACuadro"> cuadro a cuadro</label>
       <select id="fpsVideo" title="Cuadros por segundo del video (para cuadro a cuadro)"><option value="30" selected>30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="240">240 fps</option></select>
@@ -223,11 +252,12 @@
       <li><b>Mano:</b> elige Diestro o Zurdo arriba antes de empezar.</li>
       <li><b>Golpe:</b> deja "Golpe: automático" o elige el golpe que vas a practicar (así no se confunde). Para saque y remate deja espacio arriba de la cabeza en la imagen.</li>
       <li><b>Prueba:</b> haz 3 o 4 golpes de sombra (sin bola). Si no se cuentan, baja el "umbral de velocidad" en Ajustes; si cuenta movimientos que no son golpes, súbelo.</li>
+      <li><b>Vista 3D:</b> en cada golpe, «Ver en 3D» reproduce tu swing con un maniquí (cámara lenta, se congela en el impacto y en la terminación). «Ver golpe de ejemplo» lo abre sin video. La profundidad de una sola cámara es aproximada y las marcas son heurísticas.</li>
       <li><b>Celular:</b> graba el video con el celular de lado (mejor a 60 fps) y ábrelo aquí con "Analizar video".</li>
     </ol>
   </div>
 </section>
-<footer>Datos y video se procesan solo en tu equipo; nada se sube a internet (la página y los modelos se descargan una vez y quedan guardados en el navegador). Video demo: “EVD-tenis-003”, Coldeportes, CC BY-SA 2.5 CO, Wikimedia Commons. Código y licencias: README.md.</footer>
+<footer>Datos y video se procesan solo en tu equipo; nada se sube a internet (la página y los modelos se descargan una vez y quedan guardados en el navegador). Video demo: “EVD-tenis-003”, Coldeportes, CC BY-SA 2.5 CO, Wikimedia Commons. Vista 3D: Three.js (MIT). Código y licencias: README.md.</footer>
 <script src="tenis.bundle.js"></script>
 </body>
 </html>
