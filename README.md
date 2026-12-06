@@ -5,8 +5,8 @@ Analizador de golpes de tenis que corre en el navegador del computador o del cel
 - **Abrir:** https://mrturizo.github.io/tenis-vision/
 - **Instalar en el celular:** en Chrome (Android), menú ⋮ → «Instalar app» o «Agregar a la pantalla principal». En Safari (iPhone), Compartir → «Agregar a inicio».
 - **Usar:** elige el golpe → 📷 Usar cámara (elige «Cámara trasera» si alguien te graba) o 🎬 Analizar video para un video de tu galería.
-- **Privacidad:** todo se procesa en tu equipo. Ningún video ni dato se sube a internet. El historial queda guardado en el navegador.
-- Los enlaces de YouTube o Instagram **no funcionan aquí**: solo en la versión de computador (zip con `iniciar_windows.bat`).
+- **Privacidad:** la cámara, el video de tu galería y el historial se quedan en el navegador. Si pegas un enlace de YouTube, ese enlace se envía al servicio configurado: baja el video, te lo entrega y lo borra; el análisis sigue aquí.
+- **YouTube:** en esta página solo se activa si hay un servicio configurado en `src/youtube_config.js` o con `?api=`. Sin eso, usa la cámara, «Analizar video», o la versión de computador (`iniciar_windows.bat`). El servicio vive en `servicio-youtube/` y todavía no está desplegado.
 - Versión 0.7.0 (tentativa; en paralelo con el PR de «práctica contra la pared», el que se una de segundo ajusta el número):
   - **📱 Vista celular**: pantalla completa vertical con el estilo del mockup: recuadro verde «TARGET (ID:1)» sobre el jugador, esqueleto amarillo con articulaciones rojas, caja naranja de la raqueta («(est)» y punteada cuando se sigue sin detección) y etiquetas blancas con medidas. Abajo, botones grandes: Cámara, Video, Pausa, Calibrar, Medidas, Análisis, Grabar, Demo y Resultados. En un celular en vertical se abre sola la primera vez; se activa o se quita con «📱 vista celular» (debajo de la imagen) o con ✕. También con `?movil=1` / `?movil=0`. En el computador se ve como un teléfono centrado; el resto de la página no cambia.
   - **Medidas** (2D, en el plano de la imagen): brazo dominante (hombro→codo→muñeca), apertura de pies (tobillo a tobillo), pelota–raqueta (centro de la pelota al borde de la caja) y largo de la raqueta (solo si la escala viene de la cancha; con la raqueta sería circular). Se muestran con mediana móvil de 9 cuadros.
@@ -31,7 +31,7 @@ python3 -m http.server 8765 --bind 127.0.0.1
 Abre http://127.0.0.1:8765/ · elige el golpe (mejor a mano) → **Demo** o **Analizar video**. Debes ver la caja rosa de la raqueta, una línea hasta la punta y el ángulo en grados. Si el detector la pierde un instante, la caja queda punteada («seguida»). Nada de esto se sube a GitHub Pages hasta que lo apruebes.
 
 ## Pruebas
-`node --test tests/*.test.mjs` (escala y calibración, medidas de la vista celular y etiqueta de la vista análisis; geometría de la punta/ángulo y seguimiento de la raqueta; vista de trazado: origen de cada punto, cortes del trazo, ventana de tiempo y dibujo del panel).
+`node --test tests/*.test.mjs` (escala y calibración, medidas de la vista celular y etiqueta de la vista análisis; geometría de la punta/ángulo y seguimiento de la raqueta; vista de trazado: origen de cada punto, cortes del trazo, ventana de tiempo y dibujo del panel; selector del servicio de YouTube). El servicio de YouTube se prueba aparte, en `servicio-youtube/` (`ruff` y `pytest`).
 
 El `tenis.bundle.js` se genera desde `src/` con:
 ```

@@ -2745,6 +2745,411 @@
     }
   };
 
+  // src/youtube_config.js
+  var YOUTUBE_API_REMOTA = "";
+  var youtubeConfig = {
+    api: YOUTUBE_API_REMOTA,
+    token: "",
+    tokenHeader: "Authorization"
+  };
+
+  // src/youtube.js
+  var TEXTO_DESPERTAR = "Despertando el servicio\u2026";
+  var HOSTS_LOCALES = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "[::1]"]);
+  var ACTIVOS = /* @__PURE__ */ new Set(["queued", "downloading", "processing"]);
+  function normalizarBase(valor) {
+    return String(valor ?? "").trim().replace(/\/+$/, "");
+  }
+  function baseHttpValida(base) {
+    if (!base) return false;
+    try {
+      const u = new URL(base);
+      return u.protocol === "http:" || u.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  function configEfectiva({ search = "", archivo = youtubeConfig, ventana = {} } = {}) {
+    const q2 = new URLSearchParams(String(search).replace(/^\?/, ""));
+    const apiQuery = q2.get("api");
+    const tokenQuery = q2.get("token");
+    const forzado = apiQuery != null && apiQuery.trim() !== "";
+    const api = forzado ? normalizarBase(apiQuery) : normalizarBase(ventana.api) || normalizarBase(archivo.api);
+    const token = tokenQuery != null && tokenQuery !== "" ? tokenQuery : ventana.token || archivo.token || "";
+    const tokenHeader = ventana.tokenHeader || archivo.tokenHeader || "Authorization";
+    return { api, token, tokenHeader, forzado };
+  }
+  function encabezados(config) {
+    if (!config?.token) return {};
+    const nombre = config.tokenHeader || "Authorization";
+    const valor = nombre.toLowerCase() === "authorization" && !/^bearer\s+/i.test(config.token) ? `Bearer ${config.token}` : config.token;
+    return { [nombre]: valor };
+  }
+  function unir(base, ruta) {
+    const limpia = String(ruta).replace(/^\/+/, "");
+    const b = normalizarBase(base);
+    return b ? `${b}/${limpia}` : `/${limpia}`;
+  }
+  function paginaDe(pageUrl) {
+    const u = new URL(pageUrl);
+    const local = HOSTS_LOCALES.has(u.hostname);
+    const http = u.protocol === "http:" || u.protocol === "https:";
+    return { local, http, protocol: u.protocol };
+  }
+  async function leerJson(res) {
+    const texto = typeof res.text === "function" ? await res.text() : "";
+    if (!texto) return {};
+    try {
+      const datos = JSON.parse(texto);
+      return datos && typeof datos === "object" ? datos : {};
+    } catch {
+      return { error: String(texto).slice(0, 240) };
+    }
+  }
+  function mensajeHttp(estado2, datos) {
+    const texto = typeof datos?.error === "string" ? datos.error : typeof datos?.detail === "string" ? datos.detail : "";
+    if (estado2 === 503) {
+      return texto || "El servicio de YouTube no est\xE1 disponible. Usa \xABAnalizar video\xBB con un archivo de tu equipo.";
+    }
+    return texto || `El servicio respondi\xF3 ${estado2}`;
+  }
+  function textoAmable(msg = "") {
+    if (/sign in|not a bot|confirm/i.test(msg)) {
+      return "YouTube bloque\xF3 la descarga desde el servidor. Baja el video en tu equipo y \xE1brelo con \xABAnalizar video\xBB.";
+    }
+    return msg || "Fall\xF3 la descarga.";
+  }
+  function textoProgreso(status, progress) {
+    const n = Number.isFinite(progress) ? Math.max(0, Math.min(100, Math.round(progress))) : 0;
+    switch (status) {
+      case "queued":
+        return `YouTube: en cola\u2026 ${n} %`;
+      case "downloading":
+        return `Descargando de YouTube\u2026 ${n} %`;
+      case "processing":
+        return `Preparando el video\u2026 ${n} %`;
+      case "done":
+        return "Video listo. Analizando\u2026";
+      case "error":
+        return "YouTube: error";
+      default: {
+        const otro = status;
+        return `YouTube: ${otro}\u2026 ${n} %`;
+      }
+    }
+  }
+  function exigirEstado(status) {
+    switch (status) {
+      case "queued":
+      case "downloading":
+      case "processing":
+      case "done":
+      case "error":
+        return status;
+      default: {
+        const otro = status;
+        throw new Error(`Estado desconocido: ${otro}`);
+      }
+    }
+  }
+  async function comprobarSalud(base, { fetch: fetchFn, timeoutMs = 2500, onEspera, headers = {} } = {}) {
+    if (timeoutMs >= 6e4) onEspera?.(TEXTO_DESPERTAR);
+    const ctrl = new AbortController();
+    const reloj = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(unir(base, "api/health"), { headers, cache: "no-store", signal: ctrl.signal });
+      if (!res.ok) return null;
+      const datos = await leerJson(res);
+      if (datos.ok !== true) return null;
+      return { ok: true, version: datos.version ?? null };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(reloj);
+    }
+  }
+  async function comprobarLegacy(base, { fetch: fetchFn, timeoutMs = 2500 } = {}) {
+    const ctrl = new AbortController();
+    const reloj = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(unir(base, "api/estado"), { cache: "no-store", signal: ctrl.signal });
+      if (!res.ok) return null;
+      const datos = await leerJson(res);
+      if (!datos || datos.ytdlp == null && !datos.servidor) return null;
+      if (!datos.ytdlp) return { tipo: "legacy-sin", salud: datos };
+      return { tipo: "legacy", salud: datos };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(reloj);
+    }
+  }
+  function resultado(parcial) {
+    return {
+      tipo: "ninguno",
+      base: "",
+      origen: null,
+      version: null,
+      mensaje: "",
+      mostrar: false,
+      puede: false,
+      salud: null,
+      ...parcial
+    };
+  }
+  function mezclaInsegura(protocol, base) {
+    if (protocol !== "https:" || !base) return false;
+    try {
+      const u = new URL(base);
+      return u.protocol === "http:" && !HOSTS_LOCALES.has(u.hostname);
+    } catch {
+      return true;
+    }
+  }
+  async function elegirBackend({
+    fetch: fetchFn,
+    pageUrl,
+    search = "",
+    archivo = youtubeConfig,
+    ventana = {},
+    web = false,
+    onEspera,
+    timeoutLocalMs = 2500,
+    timeoutFrioMs = 7e4
+  } = {}) {
+    const cfg = configEfectiva({ search, archivo, ventana });
+    const headers = encabezados(cfg);
+    const pagina = paginaDe(pageUrl);
+    const publica = web && !pagina.local;
+    const hayRemota = Boolean(cfg.forzado || cfg.api);
+    const depsLocal = { fetch: fetchFn, timeoutMs: timeoutLocalMs, headers };
+    const depsFrio = { fetch: fetchFn, timeoutMs: timeoutFrioMs, onEspera, headers };
+    const cerrar = (parcial) => resultado({
+      mostrar: pagina.local || hayRemota || parcial.tipo === "nuevo" || parcial.tipo === "legacy",
+      puede: parcial.tipo === "nuevo" || parcial.tipo === "legacy" || publica && hayRemota && parcial.tipo !== "legacy-sin",
+      ...parcial
+    });
+    if (cfg.forzado) {
+      if (!baseHttpValida(cfg.api)) {
+        return cerrar({ mensaje: "La URL de ?api= tiene que empezar por http:// o https://." });
+      }
+      if (mezclaInsegura(pagina.protocol, cfg.api)) {
+        return cerrar({ mensaje: "En esta p\xE1gina https la URL de ?api= tambi\xE9n tiene que ser https. Usa \xABAnalizar video\xBB con un archivo." });
+      }
+      const salud = await comprobarSalud(cfg.api, depsFrio);
+      if (!salud) {
+        return cerrar({
+          base: cfg.api,
+          origen: "override",
+          mensaje: `No responde el servicio de YouTube en ${cfg.api}. Puede estar dormido. Prueba otra vez o usa \xABAnalizar video\xBB con un archivo.`
+        });
+      }
+      return cerrar({
+        tipo: "nuevo",
+        base: cfg.api,
+        origen: "override",
+        version: salud.version,
+        mensaje: `Servicio de YouTube en ${cfg.api}${salud.version ? ` \xB7 ${salud.version}` : ""}.`
+      });
+    }
+    if (pagina.http) {
+      const mismo = await comprobarSalud("", depsLocal);
+      if (mismo) {
+        return cerrar({
+          tipo: "nuevo",
+          base: "",
+          origen: "local",
+          version: mismo.version,
+          mensaje: "Servicio de YouTube de esta p\xE1gina. Hasta 2 min, 720p, sin audio; el archivo se borra al poco tiempo."
+        });
+      }
+    }
+    if (cfg.api) {
+      if (!baseHttpValida(cfg.api)) {
+        return cerrar({ mensaje: "La URL remota del servicio de YouTube tiene que empezar por http:// o https://." });
+      }
+      if (mezclaInsegura(pagina.protocol, cfg.api)) {
+        return cerrar({ mensaje: "La p\xE1gina es https y la URL del servicio es http. En src/youtube_config.js tiene que ser https. Mientras tanto usa \xABAnalizar video\xBB." });
+      }
+      const remoto = await comprobarSalud(cfg.api, depsFrio);
+      if (remoto) {
+        return cerrar({
+          tipo: "nuevo",
+          base: cfg.api,
+          origen: "remoto",
+          version: remoto.version,
+          mensaje: "El enlace se baja en el servicio configurado (hasta 2 min, 720p, sin audio) y el an\xE1lisis sigue en este navegador. Si falla, usa \xABAnalizar video\xBB con un archivo."
+        });
+      }
+    }
+    if (pagina.http && !publica) {
+      const legado = await comprobarLegacy("", { fetch: fetchFn, timeoutMs: timeoutLocalMs });
+      if (legado?.tipo === "legacy") {
+        const version = typeof legado.salud.ytdlp === "string" ? ` ${legado.salud.ytdlp}` : "";
+        return cerrar({
+          tipo: "legacy",
+          base: "",
+          origen: "legacy",
+          version: legado.salud.ytdlp,
+          salud: legado.salud,
+          mensaje: version ? `Servidor local listo \xB7 yt-dlp${version}.` : "Se descarga a una carpeta temporal de tu computador (\u2264720p, sin audio), se analiza y se borra al cerrar la app. Uso personal: respeta los t\xE9rminos de YouTube y los derechos del autor; no publiques el video ni el an\xE1lisis sin permiso."
+        });
+      }
+      if (legado?.tipo === "legacy-sin") {
+        return cerrar({
+          tipo: "legacy-sin",
+          origen: "legacy",
+          salud: legado.salud,
+          mostrar: true,
+          puede: false,
+          mensaje: "Falta yt-dlp. Cierra la ventana negra y abre de nuevo iniciar_windows.bat: te ofrece instalarlo. O ejecuta py -m pip install --user yt-dlp."
+        });
+      }
+    }
+    if (publica && !hayRemota) {
+      return cerrar({
+        mostrar: false,
+        puede: false,
+        mensaje: "Los enlaces de YouTube solo funcionan en la versi\xF3n de computador (iniciar_windows.bat) o cuando hay un servicio configurado en src/youtube_config.js. Aqu\xED usa la c\xE1mara o \xABAnalizar video\xBB con un archivo."
+      });
+    }
+    if (hayRemota) {
+      return cerrar({
+        mensaje: `No hay servicio para bajar el enlace: no responde /api/health en esta p\xE1gina ni en ${cfg.api}. Puede estar dormido. Usa \xABAnalizar video\xBB con un archivo.`
+      });
+    }
+    return cerrar({
+      mensaje: "Para pegar enlaces de YouTube abre la app con iniciar_windows.bat o levanta servicio-youtube (Docker, puerto 7860). Tambi\xE9n puedes usar \xABAnalizar video\xBB con un archivo."
+    });
+  }
+  function relojPorDefecto() {
+    return {
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((ok) => setTimeout(ok, ms))
+    };
+  }
+  function relojDe(now, sleep) {
+    const base = relojPorDefecto();
+    return {
+      now: typeof now === "function" ? now : base.now,
+      sleep: typeof sleep === "function" ? sleep : base.sleep
+    };
+  }
+  async function pedir(url, opts, { fetch: fetchFn, ahora, inicio, timeoutMs }) {
+    const restante = timeoutMs - (ahora() - inicio);
+    if (restante <= 0) throw new Error("Tard\xF3 demasiado. Prueba un video m\xE1s corto o usa \xABAnalizar video\xBB con un archivo.");
+    const ctrl = new AbortController();
+    const reloj = setTimeout(() => ctrl.abort(), restante);
+    try {
+      return await fetchFn(url, { ...opts, signal: ctrl.signal });
+    } catch (e) {
+      if (e instanceof Error && /Tardó demasiado/.test(e.message)) throw e;
+      if (ctrl.signal.aborted) throw new Error("El servicio no responde. Puede estar despertando: prueba otra vez o usa \xABAnalizar video\xBB con un archivo.");
+      throw new Error("No se pudo contactar el servicio de YouTube. Usa \xABAnalizar video\xBB con un archivo.");
+    } finally {
+      clearTimeout(reloj);
+    }
+  }
+  async function bajarYouTube({
+    fetch: fetchFn,
+    backend: backend2,
+    url,
+    headers = {},
+    onProgreso = () => {
+    },
+    timeoutMs = 4 * 60 * 1e3,
+    intervaloMs = 800,
+    maxReenvios = 2,
+    now,
+    sleep
+  } = {}) {
+    if (!backend2 || backend2.tipo === "ninguno" || backend2.tipo === "legacy-sin") {
+      throw new Error(backend2?.mensaje || "No hay servicio de YouTube. Usa \xABAnalizar video\xBB con un archivo.");
+    }
+    if (backend2.tipo === "legacy") return bajarLegacy({ fetch: fetchFn, backend: backend2, url, onProgreso, timeoutMs, intervaloMs, now, sleep });
+    if (backend2.tipo !== "nuevo") throw new Error(`Modo de backend desconocido: ${backend2.tipo}`);
+    const { now: ahora, sleep: dormir } = relojDe(now, sleep);
+    const inicio = ahora();
+    const ctx2 = { fetch: fetchFn, ahora, inicio, timeoutMs };
+    let reenvios = 0;
+    while (reenvios <= maxReenvios) {
+      if (backend2.origen === "remoto" || backend2.origen === "override") {
+        onProgreso({ status: "queued", progress: 0, texto: TEXTO_DESPERTAR });
+      }
+      const creadoRes = await pedir(unir(backend2.base, "api/youtube"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json", ...headers },
+        body: JSON.stringify({ url }),
+        cache: "no-store"
+      }, ctx2);
+      const creado = await leerJson(creadoRes);
+      if (creadoRes.status === 503 || !creadoRes.ok) throw new Error(textoAmable(mensajeHttp(creadoRes.status, creado)));
+      const jobId = creado.job_id;
+      if (!jobId || typeof jobId !== "string") throw new Error("El servicio no devolvi\xF3 job_id.");
+      let perdido = false;
+      while (!perdido) {
+        await dormir(intervaloMs);
+        const est = await pedir(unir(backend2.base, `api/youtube/${encodeURIComponent(jobId)}`), {
+          headers: { Accept: "application/json", ...headers },
+          cache: "no-store"
+        }, ctx2);
+        const job = await leerJson(est);
+        if (est.status === 404) {
+          reenvios += 1;
+          perdido = true;
+          if (reenvios > maxReenvios) {
+            throw new Error("El servicio se reinici\xF3 y perdi\xF3 la descarga. Intenta de nuevo o usa \xABAnalizar video\xBB con un archivo.");
+          }
+          onProgreso({ status: "queued", progress: 0, texto: "El servicio se reinici\xF3 y perdi\xF3 la descarga. Reenviando\u2026" });
+          break;
+        }
+        if (!est.ok) throw new Error(textoAmable(mensajeHttp(est.status, job)));
+        const status = exigirEstado(job.status);
+        const progress = Number.isFinite(job.progress) ? job.progress : 0;
+        onProgreso({ status, progress, texto: status === "error" ? textoAmable(job.error || "") : textoProgreso(status, progress) });
+        if (status === "error") throw new Error(textoAmable(job.error || "El servicio no pudo bajar el video."));
+        if (status === "done") {
+          const video2 = await pedir(unir(backend2.base, `api/youtube/${encodeURIComponent(jobId)}/video`), {
+            headers: { ...headers },
+            cache: "no-store"
+          }, ctx2);
+          if (!video2.ok) {
+            const datos = await leerJson(video2);
+            throw new Error(mensajeHttp(video2.status, datos));
+          }
+          const blob = await video2.blob();
+          return { blob, titulo: "", fps: null, alto: null, jobId };
+        }
+        if (!ACTIVOS.has(status)) throw new Error(`Estado desconocido: ${status}`);
+      }
+    }
+    throw new Error("El servicio se reinici\xF3 y perdi\xF3 la descarga. Intenta de nuevo o usa \xABAnalizar video\xBB con un archivo.");
+  }
+  async function bajarLegacy({ fetch: fetchFn, backend: backend2, url, onProgreso, timeoutMs, intervaloMs, now, sleep }) {
+    const { now: ahora, sleep: dormir } = relojDe(now, sleep);
+    const inicio = ahora();
+    const ctx2 = { fetch: fetchFn, ahora, inicio, timeoutMs };
+    let r = await pedir(unir(backend2.base, "api/youtube?url=" + encodeURIComponent(url)), { cache: "no-store" }, ctx2);
+    let t = await leerJson(r);
+    if (!r.ok || t.error) throw new Error(t.error || "no se pudo iniciar la descarga");
+    while (t.estado !== "listo") {
+      if (t.estado === "error") throw new Error(t.error || "error");
+      onProgreso({
+        status: "downloading",
+        progress: t.progreso ?? 0,
+        texto: `Descargando de YouTube\u2026 ${t.progreso != null ? t.progreso + " %" : ""}`
+      });
+      await dormir(intervaloMs);
+      r = await pedir(unir(backend2.base, "api/trabajo?id=" + encodeURIComponent(t.id)), { cache: "no-store" }, ctx2);
+      t = await leerJson(r);
+    }
+    const videoUrl = typeof t.video === "string" && /^https?:\/\//.test(t.video) ? t.video : unir(backend2.base, t.video || "");
+    const video2 = await pedir(videoUrl, { cache: "no-store" }, ctx2);
+    if (!video2.ok) throw new Error("no se pudo leer el video");
+    const blob = await video2.blob();
+    return { blob, titulo: t.titulo || "", fps: t.fps ?? null, alto: t.alto ?? null, jobId: t.id };
+  }
+
   // src/main.js
   var $ = (s) => document.querySelector(s);
   var q = new URLSearchParams(location.search);
@@ -2976,35 +3381,29 @@
     tGrab = setInterval(() => $("#btnGrabar").textContent = `\u23F9 Detener ${Math.round((Date.now() - t0) / 1e3)} s`, 500);
     $("#btnGrabar").textContent = "\u23F9 Detener 0 s";
   }
-  var servidor = null;
+  var backend = null;
+  var backendListo = false;
+  function opcionesYouTube() {
+    const ventana = window.TENIS_YOUTUBE && typeof window.TENIS_YOUTUBE === "object" ? window.TENIS_YOUTUBE : {};
+    return { fetch, pageUrl: location.href, search: location.search, archivo: youtubeConfig, ventana, web: WEB, onEspera: (texto) => estado(texto) };
+  }
+  function aplicarBackend(b) {
+    backend = b;
+    document.querySelector(".controles.yt")?.classList.toggle("web-off", !b.mostrar);
+    $("#ytBoton").disabled = !b.puede;
+    $("#ytEnlace").disabled = !b.mostrar;
+    $("#ytAviso").textContent = b.mensaje || "";
+    window.__tenis.servidor = b.tipo === "legacy" ? b.salud : null;
+    window.__tenis.youtubeApi = b;
+  }
   async function revisarServidor() {
-    if (WEB) {
-      $("#ytBoton").disabled = true;
-      $("#ytEnlace").disabled = true;
-      $("#ytAviso").innerHTML = "Los enlaces de YouTube o Instagram solo funcionan en la versi\xF3n de computador (zip con <b>iniciar_windows.bat</b>). Aqu\xED usa la c\xE1mara o \xABAnalizar video\xBB con un video de tu galer\xEDa.";
-      window.__tenis.servidor = null;
-      return;
-    }
     try {
-      if (!location.protocol.startsWith("http")) throw new Error("file");
-      const r = await fetch("/api/estado", { cache: "no-store" });
-      if (!r.ok) throw new Error();
-      servidor = await r.json();
-    } catch {
-      servidor = null;
+      aplicarBackend(await elegirBackend(opcionesYouTube()));
+    } catch (e) {
+      aplicarBackend({ tipo: "ninguno", mostrar: false, puede: false, mensaje: e.message || "No se pudo revisar el servicio de YouTube.", salud: null });
+    } finally {
+      backendListo = true;
     }
-    const aviso = $("#ytAviso");
-    if (!servidor) {
-      $("#ytBoton").disabled = true;
-      aviso.innerHTML = "Para pegar enlaces de YouTube abre la app con <b>iniciar_windows.bat</b> (necesita Python). Abriendo el index.html directo no se puede: YouTube no deja leer su video desde la p\xE1gina.";
-    } else if (!servidor.ytdlp) {
-      $("#ytBoton").disabled = true;
-      aviso.innerHTML = "Falta <b>yt-dlp</b>. Cierra la ventana negra y abre de nuevo <b>iniciar_windows.bat</b>: te ofrece instalarlo. O ejecuta <code>py -m pip install --user yt-dlp</code>.";
-    } else {
-      $("#ytBoton").disabled = false;
-      aviso.textContent = "Se descarga a una carpeta temporal de tu computador (\u2264720p, sin audio), se analiza y se borra al cerrar la app. Uso personal: respeta los t\xE9rminos de YouTube y los derechos del autor; no publiques el video ni el an\xE1lisis sin permiso.";
-    }
-    window.__tenis.servidor = servidor;
   }
   async function analizarYouTube() {
     const url = $("#ytEnlace").value.trim();
@@ -3012,28 +3411,39 @@
       estado("Pega primero un enlace de YouTube.");
       return;
     }
+    const boton = $("#ytBoton");
     try {
-      $("#ytBoton").disabled = true;
-      let r = await fetch("/api/youtube?url=" + encodeURIComponent(url));
-      let t = await r.json();
-      if (!r.ok || t.error) throw new Error(t.error || "no se pudo iniciar la descarga");
-      while (t.estado !== "listo") {
-        if (t.estado === "error") throw new Error(t.error);
-        estado(`Descargando de YouTube\u2026 ${t.progreso != null ? t.progreso + " %" : ""}`);
-        await new Promise((res) => setTimeout(res, 800));
-        t = await (await fetch("/api/trabajo?id=" + t.id)).json();
+      boton.disabled = true;
+      const actual = await elegirBackend(opcionesYouTube());
+      aplicarBackend(actual);
+      if (actual.tipo !== "nuevo" && actual.tipo !== "legacy") {
+        estado("\u26A0 " + actual.mensaje);
+        return;
       }
-      if (t.fps >= 50) $("#fpsVideo").value = t.fps >= 100 ? t.fps >= 200 ? "240" : "120" : "60";
-      else $("#fpsVideo").value = "30";
-      estado(`Descargado: \xAB${t.titulo}\xBB (${t.alto}p, ${t.fps || "?"} fps). Analizando\u2026`);
-      const blob = await (await fetch(t.video)).blob();
-      window.__tenis.youtube = { ...t, bytes: blob.size };
-      await usarVideo(URL.createObjectURL(blob), "YouTube: " + (t.titulo || url));
+      const resultado2 = await bajarYouTube({
+        fetch,
+        backend: actual,
+        url,
+        headers: actual.tipo === "nuevo" ? encabezados(configEfectiva({ search: location.search, archivo: youtubeConfig, ventana: window.TENIS_YOUTUBE || {} })) : {},
+        onProgreso: (p) => {
+          estado(p.texto);
+          if (p.progress != null && p.status !== "done") boton.textContent = `${Math.round(p.progress)} %`;
+        }
+      });
+      if (typeof resultado2.fps === "number") {
+        if (resultado2.fps >= 50) $("#fpsVideo").value = resultado2.fps >= 100 ? resultado2.fps >= 200 ? "240" : "120" : "60";
+        else $("#fpsVideo").value = "30";
+      }
+      if (resultado2.titulo) estado(`Descargado: \xAB${resultado2.titulo}\xBB (${resultado2.alto || "?"}p, ${resultado2.fps || "?"} fps). Analizando\u2026`);
+      else estado("Video descargado. Analizando\u2026");
+      window.__tenis.youtube = { bytes: resultado2.blob.size, titulo: resultado2.titulo, fps: resultado2.fps, alto: resultado2.alto };
+      await usarVideo(URL.createObjectURL(resultado2.blob), resultado2.titulo ? "YouTube: " + resultado2.titulo : "YouTube");
     } catch (e) {
       estado("\u26A0 YouTube: " + e.message);
       window.__tenis.youtube = { error: e.message };
     } finally {
-      $("#ytBoton").disabled = !servidor?.ytdlp;
+      boton.textContent = "\u25B6 Analizar enlace";
+      boton.disabled = !(backend && backend.puede);
     }
   }
   async function usarVideo(url, nombre) {
@@ -3548,10 +3958,9 @@
   if (q.get("yt")) {
     $("#ytEnlace").value = q.get("yt");
     const esperar = setInterval(() => {
-      if (servidor) {
-        clearInterval(esperar);
-        if (servidor.ytdlp) analizarYouTube();
-      }
+      if (!backendListo) return;
+      clearInterval(esperar);
+      if (backend?.puede) analizarYouTube();
     }, 300);
   }
 })();

@@ -9,6 +9,8 @@ import { graficaLinea } from "./graficas.js";
 import { Trazo, puntoTrazo, centroCadera, troncoPx, dibujarPanel, dibujarTrazo } from "./trazado.js";
 import { VistaMovil } from "./movil.js";
 import { VistaAnalisis, OPCIONES_ETIQUETA } from "./analisis.js";
+import { youtubeConfig } from "./youtube_config.js";
+import { bajarYouTube, configEfectiva, elegirBackend, encabezados } from "./youtube.js";
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -184,53 +186,60 @@ function alternarGrabacion() {
   $("#btnGrabar").textContent = "⏹ Detener 0 s";
 }
 
-// ---------- enlace de YouTube (requiere servidor.py) ----------
-let servidor = null;
+// ---------- enlace de YouTube ----------
+// Mismo orden que biomecanica-3d: ?api=/?token=, /api/health de esta página,
+// la URL de src/youtube_config.js y, si nada de eso responde, el servidor local
+// (GET /api/estado, /api/youtube?url= y /api/trabajo?id=). En Pages (data-web)
+// el formulario solo aparece si hay URL remota.
+let backend = null;
+let backendListo = false;
+function opcionesYouTube() {
+  const ventana = window.TENIS_YOUTUBE && typeof window.TENIS_YOUTUBE === "object" ? window.TENIS_YOUTUBE : {};
+  return { fetch, pageUrl: location.href, search: location.search, archivo: youtubeConfig, ventana, web: WEB, onEspera: (texto) => estado(texto) };
+}
+function aplicarBackend(b) {
+  backend = b;
+  document.querySelector(".controles.yt")?.classList.toggle("web-off", !b.mostrar);
+  $("#ytBoton").disabled = !b.puede;
+  $("#ytEnlace").disabled = !b.mostrar;
+  $("#ytAviso").textContent = b.mensaje || "";
+  window.__tenis.servidor = b.tipo === "legacy" ? b.salud : null;
+  window.__tenis.youtubeApi = b;
+}
 async function revisarServidor() {
-  if (WEB) {
-    $("#ytBoton").disabled = true; $("#ytEnlace").disabled = true;
-    $("#ytAviso").innerHTML = "Los enlaces de YouTube o Instagram solo funcionan en la versión de computador (zip con <b>iniciar_windows.bat</b>). Aquí usa la cámara o «Analizar video» con un video de tu galería.";
-    window.__tenis.servidor = null; return;
-  }
-  try {
-    if (!location.protocol.startsWith("http")) throw new Error("file");
-    const r = await fetch("/api/estado", { cache: "no-store" }); if (!r.ok) throw new Error();
-    servidor = await r.json();
-  } catch { servidor = null; }
-  const aviso = $("#ytAviso");
-  if (!servidor) {
-    $("#ytBoton").disabled = true;
-    aviso.innerHTML = "Para pegar enlaces de YouTube abre la app con <b>iniciar_windows.bat</b> (necesita Python). Abriendo el index.html directo no se puede: YouTube no deja leer su video desde la página.";
-  } else if (!servidor.ytdlp) {
-    $("#ytBoton").disabled = true;
-    aviso.innerHTML = "Falta <b>yt-dlp</b>. Cierra la ventana negra y abre de nuevo <b>iniciar_windows.bat</b>: te ofrece instalarlo. O ejecuta <code>py -m pip install --user yt-dlp</code>.";
-  } else {
-    $("#ytBoton").disabled = false;
-    aviso.textContent = "Se descarga a una carpeta temporal de tu computador (≤720p, sin audio), se analiza y se borra al cerrar la app. Uso personal: respeta los términos de YouTube y los derechos del autor; no publiques el video ni el análisis sin permiso.";
-  }
-  window.__tenis.servidor = servidor;
+  try { aplicarBackend(await elegirBackend(opcionesYouTube())); }
+  catch (e) { aplicarBackend({ tipo: "ninguno", mostrar: false, puede: false, mensaje: e.message || "No se pudo revisar el servicio de YouTube.", salud: null }); }
+  finally { backendListo = true; }
 }
 async function analizarYouTube() {
   const url = $("#ytEnlace").value.trim();
   if (!url) { estado("Pega primero un enlace de YouTube."); return; }
+  const boton = $("#ytBoton");
   try {
-    $("#ytBoton").disabled = true;
-    let r = await fetch("/api/youtube?url=" + encodeURIComponent(url));
-    let t = await r.json();
-    if (!r.ok || t.error) throw new Error(t.error || "no se pudo iniciar la descarga");
-    while (t.estado !== "listo") {
-      if (t.estado === "error") throw new Error(t.error);
-      estado(`Descargando de YouTube… ${t.progreso != null ? t.progreso + " %" : ""}`);
-      await new Promise((res) => setTimeout(res, 800));
-      t = await (await fetch("/api/trabajo?id=" + t.id)).json();
+    boton.disabled = true;
+    const actual = await elegirBackend(opcionesYouTube());
+    aplicarBackend(actual);
+    if (actual.tipo !== "nuevo" && actual.tipo !== "legacy") { estado("⚠ " + actual.mensaje); return; }
+    const resultado = await bajarYouTube({
+      fetch,
+      backend: actual,
+      url,
+      headers: actual.tipo === "nuevo" ? encabezados(configEfectiva({ search: location.search, archivo: youtubeConfig, ventana: window.TENIS_YOUTUBE || {} })) : {},
+      onProgreso: (p) => {
+        estado(p.texto);
+        if (p.progress != null && p.status !== "done") boton.textContent = `${Math.round(p.progress)} %`;
+      },
+    });
+    if (typeof resultado.fps === "number") {
+      if (resultado.fps >= 50) $("#fpsVideo").value = resultado.fps >= 100 ? (resultado.fps >= 200 ? "240" : "120") : "60";
+      else $("#fpsVideo").value = "30";
     }
-    if (t.fps >= 50) $("#fpsVideo").value = t.fps >= 100 ? (t.fps >= 200 ? "240" : "120") : "60"; else $("#fpsVideo").value = "30";
-    estado(`Descargado: «${t.titulo}» (${t.alto}p, ${t.fps || "?"} fps). Analizando…`);
-    const blob = await (await fetch(t.video)).blob();
-    window.__tenis.youtube = { ...t, bytes: blob.size };
-    await usarVideo(URL.createObjectURL(blob), "YouTube: " + (t.titulo || url));
+    if (resultado.titulo) estado(`Descargado: «${resultado.titulo}» (${resultado.alto || "?"}p, ${resultado.fps || "?"} fps). Analizando…`);
+    else estado("Video descargado. Analizando…");
+    window.__tenis.youtube = { bytes: resultado.blob.size, titulo: resultado.titulo, fps: resultado.fps, alto: resultado.alto };
+    await usarVideo(URL.createObjectURL(resultado.blob), resultado.titulo ? "YouTube: " + resultado.titulo : "YouTube");
   } catch (e) { estado("⚠ YouTube: " + e.message); window.__tenis.youtube = { error: e.message }; }
-  finally { $("#ytBoton").disabled = !servidor?.ytdlp; }
+  finally { boton.textContent = "▶ Analizar enlace"; boton.disabled = !(backend && backend.puede); }
 }
 
 async function usarVideo(url, nombre) {
@@ -550,4 +559,11 @@ for (const k of ["golpe", "modeloObjetos", "mano", ...OPS_NUM, ...OPS_BOOL]) if 
 if (q.get("golpe")) $("#golpe").value = op.golpe;
 if (q.get("video")) { $("#velocidadVideo").value = q.get("vel") || "1"; fetch(q.get("video")).then((r) => r.blob()).then((b) => usarVideo(URL.createObjectURL(b), q.get("video"))).catch((e) => estado("Error: " + e.message)); }
 if (q.get("camara")) usarCamara();
-if (q.get("yt")) { $("#ytEnlace").value = q.get("yt"); const esperar = setInterval(() => { if (servidor) { clearInterval(esperar); if (servidor.ytdlp) analizarYouTube(); } }, 300); }
+if (q.get("yt")) {
+  $("#ytEnlace").value = q.get("yt");
+  const esperar = setInterval(() => {
+    if (!backendListo) return;
+    clearInterval(esperar);
+    if (backend?.puede) analizarYouTube();
+  }, 300);
+}
