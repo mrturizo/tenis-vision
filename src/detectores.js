@@ -6,6 +6,7 @@
 // busca en un recorte de la cabeza que da la pose, con suavizado.
 
 import { SeguidorRaqueta, recorteRaqueta } from "./raqueta.js";
+import { SeguidorPelotaPared, SupresorEstatico, enEscenaPared } from "./pared.js";
 
 const VER = "1.2.3";
 const CDN_LIB = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
@@ -103,6 +104,7 @@ export class Detectores {
   constructor(opciones) {
     this.op = opciones; this.cuadro = 0; this.ultimoRostro = []; this.ultimosObjetos = []; this.corridasObjetos = 0;
     this.seguidor = new SeguidorPelota(); this.suavRostro = new SuavizadorRostro(); this.raquetaGuardada = null; this.seguidorRaqueta = new SeguidorRaqueta(); this.raquetasCand = []; this.grisAnterior = null;
+    this.modoPared = false; this.seguidorPared = new SeguidorPelotaPared(); this.supresor = new SupresorEstatico();
   }
 
   async iniciar(progreso = () => {}) {
@@ -144,6 +146,14 @@ export class Detectores {
     progreso(`Listo (${f.origen}, pose ${this.delegado}, objetos ${this.delegadoObjetos})`);
   }
 
+  /** El modo pared mira el cuadro completo en cada frame y olvida el seguimiento anterior. */
+  reiniciarPared() {
+    this.modoPared = true;
+    this.seguidorPared.reiniciar();
+    this.supresor.reiniciar();
+    this.grisAnterior = null;
+  }
+
   /** Recorta un cuadrado de la fuente en un lienzo. Devuelve {lienzo, x0, y0, k} (k = px fuente por px recorte). */
   recortar(lienzo, fuente, cx, cy, lado, W, H, salida) {
     lado = Math.min(Math.max(W, H), Math.max(16, lado));
@@ -174,12 +184,13 @@ export class Detectores {
     const mundo = r.worldLandmarks?.[0] ?? null;
     const t = tMs / 1000;
     // tamaño del tronco y muñeca de la raqueta en px (para recortes)
-    let tronco = null, muneca = null;
+    let tronco = null, muneca = null, cuerpo = null;
     if (pose) {
       const P = (i) => ({ x: pose[i].x * W, y: pose[i].y * H });
       const h = { x: (P(11).x + P(12).x) / 2, y: (P(11).y + P(12).y) / 2 }, c = { x: (P(23).x + P(24).x) / 2, y: (P(23).y + P(24).y) / 2 };
       tronco = Math.max(10, Math.hypot(h.x - c.x, h.y - c.y));
       muneca = P(this.op.mano === "zurdo" ? 15 : 16);
+      cuerpo = { x: (h.x + c.x) / 2, y: (h.y + c.y) / 2 };
     }
 
     // ---- rostro: recorte de la cabeza (si hay pose) o cuadro completo; suavizado ----
@@ -205,8 +216,9 @@ export class Detectores {
     }
 
     // ---- pelota y raqueta ----
-    let pelotaMed = null, raqueta = null;
-    if (this.cuadro % this.op.objetosCadaN === 0) {
+    let pelotaMed = null, raqueta = null, listaCruda = [];
+    const cada = this.modoPared ? 1 : Math.max(1, this.op.objetosCadaN | 0);
+    if (this.cuadro % cada === 0) {
       this.corridasObjetos++;
       const usarRoi = this.op.roiObjetos !== false && pose && muneca;
       const lista = [];
@@ -229,11 +241,13 @@ export class Detectores {
       });
       // Cuadro completo (lienzo, no el video) si el recorte no vio la raqueta —cabeza grande, de frente,
       // parcialmente fuera del recorte— y cada 4 corridas para la pelota lejos de la mano.
-      if (!usarRoi || !raquetaEnRecorte || this.corridasObjetos % 4 === 0) correr(() => {
+      // En la pared la pelota pasa lejos de la muñeca: el cuadro completo va en cada corrida.
+      if (this.modoPared || !usarRoi || !raquetaEnRecorte || this.corridasObjetos % 4 === 0) correr(() => {
         const mapa = this.prepararCompleto(fuente, W, H);
         volcar(this.objetos.detect(mapa.lienzo).detections, mapa, "modelo");
       });
       this.ultimosObjetos = lista.filter((o) => o.score >= o.min);
+      listaCruda = lista;
       this.raquetasCand = lista.filter((o) => o.clase === "tennis racket"); // todas (≥ 0,1): las filtra el seguidor de raqueta
       if (this.ultimosObjetos.some((o) => o.clase === "sports ball")) this.corridasConPelota = (this.corridasConPelota ?? 0) + 1;
       if (this.ultimosObjetos.some((o) => o.clase === "tennis racket")) this.corridasConRaqueta = (this.corridasConRaqueta ?? 0) + 1;
@@ -255,6 +269,10 @@ export class Detectores {
       if (raqueta && !this.objetosFrescos && muneca && this.munecaObjetos) raqueta = { ...raqueta, x: raqueta.x + muneca.x - this.munecaObjetos.x, y: raqueta.y + muneca.y - this.munecaObjetos.y };
       if (raqueta) raqueta = { x: raqueta.x, y: raqueta.y, w: raqueta.w, h: raqueta.h, score: raqueta.score, origen: raqueta.origen };
     }
+    if (this.modoPared) {
+      const elegida = this.elegirPelotaPared(listaCruda, fuente, W, H, t, tronco, muneca, cuerpo);
+      return { pose, mundo, rostros: this.ultimoRostro, pelota: elegida.pelota, pelotaMedida: elegida.medida, raqueta, W, H };
+    }
     if (pelotaMed && !this.objetosFrescos) pelotaMed = null; // la pelota se mueve demasiado: no se reutiliza, la sigue el filtro
     if (pelotaMed) pelotaMed = { x: pelotaMed.x, y: pelotaMed.y, w: pelotaMed.w, h: pelotaMed.h, score: pelotaMed.score, origen: pelotaMed.origen };
     if (!pelotaMed && this.op.pelotaPorColor && this.cuadro % 2 === 0) pelotaMed = this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
@@ -263,10 +281,31 @@ export class Detectores {
     return { pose, mundo, rostros: this.ultimoRostro, pelota, pelotaMedida: !!pelotaMed, raqueta, W, H };
   }
 
+  /** Candidatos de pelota en todo el cuadro, sin logos quietos, con un seguidor que tolera huecos. */
+  elegirPelotaPared(lista, fuente, W, H, t, tronco, muneca, cuerpo) {
+    const escena = { homografia: this.homografiaPared, jugador: cuerpo, tronco };
+    const cands = [];
+    if (this.objetosFrescos) {
+      const umbral = Math.min(this.op.umbralObjetos ?? 0.22, 0.15);
+      for (const o of lista) {
+        if (o.clase !== "sports ball" || !(o.score >= umbral)) continue;
+        const tam = (o.w + o.h) / 2;
+        if (!(tam >= 2) || tam > Math.min(W, H) * 0.28) continue;
+        if (!enEscenaPared(o, escena)) continue;
+        if (this.supresor.observar(o, t)) continue;
+        cands.push(o);
+      }
+    }
+    const color = this.op.pelotaPorColor === false ? null : this.pelotaPorColor(fuente, W, H, t, tronco, muneca);
+    if (color && enEscenaPared(color, escena) && !this.supresor.observar(color, t)) cands.push(color);
+    const pelota = this.seguidorPared.actualizar(cands, t);
+    return { pelota, medida: !!(pelota && pelota.origen !== "seguida") };
+  }
+
   /** Respaldo: mancha amarilla-verde (pelota de tenis) QUE SE MUEVE, buscada cerca de la muñeca o de donde
    *  el seguidor espera la pelota. Exigir movimiento evita confundirla con ropa o carteles amarillos. */
   pelotaPorColor(fuente, W, H, t, tronco, muneca, soloActualizar = false) {
-    const w = 192, h = Math.round((H / W) * w) || 108;
+    const w = this.modoPared ? 480 : 192, h = Math.round((H / W) * w) || 108;
     const c = this.lienzoColor; c.width = w; c.height = h;
     const ctx = c.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(fuente, 0, 0, w, h);
@@ -277,15 +316,19 @@ export class Detectores {
     this.grisAnterior = gris;
     if (soloActualizar || !prev) return null;
     const k = W / w;
-    // zona de búsqueda: alrededor de la predicción del seguidor, si no alrededor de la muñeca, si no todo
-    const pred = this.seguidor.prediccion(t), centro = pred ?? muneca;
-    const radio = tronco ? (pred ? 1.5 : 3) * tronco / k : Infinity;
+    // zona de búsqueda: alrededor de la predicción del seguidor, si no alrededor de la muñeca, si no todo.
+    // En la pared no se recorta a la muñeca: la pelota está lejos cuando pega en la pared.
+    const pred = (this.modoPared ? this.seguidorPared : this.seguidor).prediccion(t);
+    const centro = this.modoPared ? pred : (pred ?? muneca);
+    const radio = this.modoPared
+      ? (centro ? Math.max(w, h) * 0.5 : Infinity)
+      : (tronco ? (pred ? 1.5 : 3) * tronco / k : Infinity);
     const x0 = centro ? Math.max(0, Math.floor(centro.x / k - radio)) : 0, x1 = centro ? Math.min(w - 1, Math.ceil(centro.x / k + radio)) : w - 1;
     const y0 = centro ? Math.max(0, Math.floor(centro.y / k - radio)) : 0, y1 = centro ? Math.min(h - 1, Math.ceil(centro.y / k + radio)) : h - 1;
     let sx = 0, sy = 0, n = 0, minx = w, maxx = 0, miny = h, maxy = 0;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const p = y * w + x, i = p * 4;
-      if (Math.abs(gris[p] - prev[p]) < 18) continue;     // tiene que haber movimiento
+      if (Math.abs(gris[p] - prev[p]) < (this.modoPared ? 12 : 18)) continue;     // tiene que haber movimiento
       const r = px[i], g = px[i + 1], b = px[i + 2];
       const max = Math.max(r, g, b), min = Math.min(r, g, b);
       if (max < 110 || max - min < 70) continue;          // brillante y saturado
@@ -295,9 +338,10 @@ export class Detectores {
       if (hue < 50 || hue > 85 || b > 0.6 * g) continue;  // amarillo verdoso "optic yellow"
       sx += x; sy += y; n++; minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y);
     }
-    if (n < 2 || n > 80) return null;
+    const topeN = this.modoPared ? 2500 : 80, topeCaja = this.modoPared ? 80 : 12;
+    if (n < 2 || n > topeN) return null;
     const bw = maxx - minx + 1, bh = maxy - miny + 1;
-    if (bw > 12 || bh > 12 || n / (bw * bh) < 0.3) return null;
+    if (bw > topeCaja || bh > topeCaja || n / (bw * bh) < 0.3) return null;
     return { x: (sx / n) * k, y: (sy / n) * k, w: bw * k, h: bh * k, score: 0.3, origen: "color" };
   }
 }
