@@ -16,6 +16,7 @@
 <style>
   :root { --fondo:#020617; --panel:#0f172a; --borde:#1e293b; --txt:#e2e8f0; --suave:#94a3b8; --acento:#facc15; }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--fondo); color:var(--txt); }
   header { display:flex; align-items:center; gap:14px; padding:10px 16px; border-bottom:1px solid var(--borde); flex-wrap:wrap; }
   header h1 { font-size:19px; margin:0; } header h1 span { color:var(--acento); }
@@ -65,6 +66,56 @@
   .guia { display:grid; grid-template-columns:minmax(260px,420px) 1fr; gap:16px; align-items:start; }
   @media (max-width:800px){ .guia{ grid-template-columns:1fr; } }
   .guia li { margin-bottom:6px; } footer { color:var(--suave); font-size:12px; padding:0 14px 20px; }
+  body.modo-pared main { grid-template-columns: 1fr; }
+  body.modo-pared .controles.yt { display:none !important; }
+  body.modo-pared .escenario { aspect-ratio:auto; background:#000; }
+  body.modo-pared #lienzo { width:100%; height:auto; }
+  .cal-pared { background:#020617; border:1px dashed #334155; border-radius:10px; padding:10px; margin-bottom:10px; }
+  .cal-pared p { margin:0 0 8px; font-size:13px; color:var(--suave); }
+  .cal-pared input[type=number] { width:80px; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:6px; padding:6px; }
+  .tablero { display:grid; grid-template-columns:1fr 1.15fr 1.35fr; gap:8px; }
+  .tablero .kpi { background:#020617; border:1px solid var(--borde); border-radius:10px; padding:10px 12px; min-width:0; }
+  .tablero h4 { margin:0 0 4px; color:var(--acento); font-size:13px; font-weight:700; letter-spacing:.02em; }
+  .tablero .grande { font-size:42px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; }
+  .tablero .grande span { font-size:16px; font-weight:700; color:var(--suave); }
+  .tablero small { display:block; color:var(--suave); font-size:12px; margin-top:2px; }
+  .tablero .hist { grid-column:1 / 3; } .tablero .mapa { grid-column:3 / 4; }
+  canvas.grafica-pared { width:100%; height:140px; display:block; margin-top:6px; }
+  @media (max-width:800px){ .tablero{ grid-template-columns:1fr; } .tablero .hist, .tablero .mapa{ grid-column:auto; } }
+  body.modo-pared .vis.movil label:has(#vistaAnalisis),
+  body.modo-pared #etiquetaAnalisis,
+  body.modo-pared .vm-etiqueta,
+  body.modo-pared .vm-botones [data-a="analisis"],
+  body.modo-pared .vm-botones [data-a="camara"],
+  body.modo-pared #btnCamara,
+  body.modo-pared #camaras { display:none !important; }
+  #calPared .cal-resumen { display:none; align-items:center; justify-content:space-between; gap:8px; font-size:14px; }
+  #calPared.plegada .cal-resumen { display:flex; }
+  #calPared.plegada > p, #calPared.plegada > .controles { display:none; }
+  /* En el celular el escenario deja de ser pantalla completa: el tablero cabe debajo del video. */
+  body.vista-movil.modo-pared { overflow-x:hidden; overflow-y:auto; max-width:100vw; }
+  body.vista-movil.modo-pared .vm-botones { width:100%; grid-template-columns:repeat(4, minmax(0, 1fr)) !important; }
+  body.vista-movil.modo-pared .vm-botones > button,
+  body.vista-movil.modo-pared .vm-botones > .boton { min-width:0; }
+  body.vista-movil.modo-pared header { display:none; }
+  body.vista-movil.modo-pared section.caja > .controles,
+  body.vista-movil.modo-pared section.caja > .vis { display:none !important; }
+  body.vista-movil.modo-pared .escenario {
+    position:relative; inset:auto; z-index:1; height:auto; min-height:0; min-width:0; width:100%; order:-1;
+    padding:0 !important; margin:0 0 8px !important; background:#000;
+    display:grid; grid-template-rows:auto auto auto;
+  }
+  body.vista-movil.modo-pared .vm-capa { position:relative; inset:auto; display:contents; }
+  body.vista-movil.modo-pared .vm-sup { grid-row:1; position:relative; top:auto; background:#020617; min-width:0; }
+  body.vista-movil.modo-pared #lienzo {
+    grid-row:2; min-width:0; width:100% !important; max-width:100% !important; max-height:34vh; height:auto !important;
+  }
+  body.vista-movil.modo-pared .vm-inf { grid-row:3; position:relative; bottom:auto; background:#020617; min-width:0; }
+  body.vista-movil.modo-pared #calPared {
+    position:relative; top:auto; left:auto; right:auto; max-height:none; z-index:2; margin:8px; order:-2;
+  }
+  body.vista-movil.modo-pared .vm-sup, body.vista-movil.modo-pared .vm-inf,
+  body.vista-movil.modo-pared .vm-hoja, body.vista-movil.modo-pared .vm-aviso { left:0 !important; right:0 !important; }
 
   /* celular */
   @media (max-width:640px){
@@ -92,6 +143,7 @@
 <main>
   <section class="caja">
     <div class="controles">
+      <select id="modoApp" title="Qué quieres analizar"><option value="golpes">Modo: golpes</option><option value="pared">Modo: práctica contra la pared</option></select>
       <button class="principal" id="btnCamara">📷 Usar cámara</button>
       <select id="camaras" title="Cámara"></select>
       <label class="boton" for="archivo">🎬 Analizar video</label><input type="file" id="archivo" accept="video/*">
@@ -114,6 +166,19 @@
       <input id="ytEnlace" type="url" placeholder="Enlaces de YouTube/Instagram: solo en la versión de computador">
       <button id="ytBoton" disabled>▶ Analizar enlace</button>
       <div id="ytAviso" class="fuente"></div>
+    </div>
+    <div id="calPared" class="cal-pared" hidden>
+      <div class="cal-resumen"><span id="resumenPared">Pared</span><button type="button" id="btnEditarPared">Cambiar</button></div>
+      <p>Analiza un video ya grabado, cuadro a cuadro. La cámara en vivo no está en este modo. Escribe a cuántos metros está el jugador de la pared, marca las 4 esquinas (arriba izquierda, arriba derecha, abajo derecha, abajo izquierda) y elige los fps del video. La velocidad que sale es una <b>estimación de la cámara</b>, no un radar.</p>
+      <div class="controles">
+        <label>Distancia a la pared (m) <input id="distanciaPared" type="number" min="1" max="30" step="0.1" value="6"></label>
+        <button type="button" id="btnMarcarPared">Marcar las 4 esquinas</button>
+        <button type="button" id="btnBorrarEsquinas">Borrar marcas</button>
+        <button type="button" class="principal" id="btnAnalizarPared" disabled>Analizar</button>
+        <button type="button" id="btnEjemploPared" title="Clip sintético, sin personas, para probar el tablero">▶ Video de ejemplo</button>
+        <button type="button" id="btnGuiaPared">Cómo grabar</button>
+      </div>
+      <p id="avisoPared">Sube un video con «Analizar video» o abre el ejemplo.</p>
     </div>
     <div class="escenario"><canvas id="lienzo" width="1280" height="720"></canvas><div id="destello"></div></div>
     <video id="video" playsinline muted></video>
@@ -226,6 +291,16 @@
       <li><b>Celular:</b> graba el video con el celular de lado (mejor a 60 fps) y ábrelo aquí con "Analizar video".</li>
     </ol>
   </div>
+  <h3>Práctica contra la pared</h3>
+    <ol>
+      <li><b>Cámara fija:</b> apóyala y no la muevas. Sin paneo ni zoom mientras pegas.</li>
+      <li><b>Encadre:</b> al lado del jugador o un poco detrás, de forma que se vean el cuerpo entero y toda la pared. Horizontal (apaisado).</li>
+      <li><b>Velocidad:</b> graba a 60 cuadros por segundo o más. A 30 también se puede analizar, pero la velocidad estimada queda más gruesa. En la app elige esos mismos fps.</li>
+      <li><b>Distancia:</b> mide con un metro (o con pasos que ya hayas medido) cuántos metros hay del jugador a la pared y escríbelos antes de analizar.</li>
+      <li><b>Pelota:</b> amarilla. Evita ropa del mismo amarillo y dibujos amarillos fijos en la pared: la app intenta ignorarlos, pero un logo quieto se parece a una pelota.</li>
+      <li><b>Luz:</b> pareja, sin el sol o un bombillo detrás del jugador. Marca en la imagen las 4 esquinas de la zona de la pared donde pega la pelota.</li>
+    </ol>
+  <p class="fuente">La derecha y el revés se deciden por el lado de la pelota respecto a los hombros, según si eres diestro o zurdo y si la cámara te ve de espaldas o de frente. En una toma de lado puro ese dato no es fiable. La velocidad usa la distancia que mediste y el tiempo entre el golpe y la pared: es una estimación de una sola cámara.</p>
 </section>
 <footer>Datos y video se procesan solo en tu equipo; nada se sube a internet (la página y los modelos se descargan una vez y quedan guardados en el navegador). Video demo: “EVD-tenis-003”, Coldeportes, CC BY-SA 2.5 CO, Wikimedia Commons. Código y licencias: README.md.</footer>
 <script src="tenis.bundle.js"></script>
