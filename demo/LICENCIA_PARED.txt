@@ -1,0 +1,8 @@
+pared_sintetica.mp4
+
+Clip generado para probar el modo «Práctica contra la pared» de Tenis Visión.
+No hay personas, ni audio, ni material de terceros: un rectángulo gris (la pared),
+una mancha amarilla quieta y una pelota amarilla que va y vuelve.
+
+Se puede usar, copiar y modificar sin pedir permiso.
+El guion que lo arma está en demo/generar_pared_sintetica.py.
