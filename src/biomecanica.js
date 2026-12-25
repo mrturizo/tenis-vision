@@ -2,6 +2,16 @@
 // pose = puntos normalizados de imagen (0-1); mundo = puntos 3D en metros, centrados en la cadera.
 import { L, sub, mid, norma2, angulo3, anguloHorizontal, envolver, visible } from "./geometria.js";
 
+function compactarMundo(mundo) {
+  const r = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+  const out = [];
+  for (let i = 0; i < 33; i++) {
+    const p = mundo?.[i] || {};
+    out.push([r(p.x), r(p.y), r(p.z)]);
+  }
+  return out;
+}
+
 export function lados(mano) {
   const d = mano === "zurdo";
   return {
@@ -61,6 +71,8 @@ export function rasgosCuadro(t, det, mano, anterior) {
     inclinacionHombros, hombroDomPx,
     angHombros, angCadera,
     separacion: envolver(angHombros - angCadera),
+    // Ventana 3D del golpe (vista demostrativa). 33 puntos [x,y,z] en metros, convención de MediaPipe.
+    mundoPts: compactarMundo(mundo),
     visMuneca: pose[s.muneca].visibility ?? 1,
     pelota, raqueta,
     v: 0, vMs: 0,

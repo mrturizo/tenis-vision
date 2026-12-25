@@ -16,6 +16,7 @@
 <style>
   :root { --fondo:#020617; --panel:#0f172a; --borde:#1e293b; --txt:#e2e8f0; --suave:#94a3b8; --acento:#facc15; }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--fondo); color:var(--txt); }
   header { display:flex; align-items:center; gap:14px; padding:10px 16px; border-bottom:1px solid var(--borde); flex-wrap:wrap; }
   header h1 { font-size:19px; margin:0; } header h1 span { color:var(--acento); }
@@ -65,6 +66,56 @@
   .guia { display:grid; grid-template-columns:minmax(260px,420px) 1fr; gap:16px; align-items:start; }
   @media (max-width:800px){ .guia{ grid-template-columns:1fr; } }
   .guia li { margin-bottom:6px; } footer { color:var(--suave); font-size:12px; padding:0 14px 20px; }
+  body.modo-pared main { grid-template-columns: 1fr; }
+  body.modo-pared .controles.yt { display:none !important; }
+  body.modo-pared .escenario { aspect-ratio:auto; background:#000; }
+  body.modo-pared #lienzo { width:100%; height:auto; }
+  .cal-pared { background:#020617; border:1px dashed #334155; border-radius:10px; padding:10px; margin-bottom:10px; }
+  .cal-pared p { margin:0 0 8px; font-size:13px; color:var(--suave); }
+  .cal-pared input[type=number] { width:80px; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:6px; padding:6px; }
+  .tablero { display:grid; grid-template-columns:1fr 1.15fr 1.35fr; gap:8px; }
+  .tablero .kpi { background:#020617; border:1px solid var(--borde); border-radius:10px; padding:10px 12px; min-width:0; }
+  .tablero h4 { margin:0 0 4px; color:var(--acento); font-size:13px; font-weight:700; letter-spacing:.02em; }
+  .tablero .grande { font-size:42px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; }
+  .tablero .grande span { font-size:16px; font-weight:700; color:var(--suave); }
+  .tablero small { display:block; color:var(--suave); font-size:12px; margin-top:2px; }
+  .tablero .hist { grid-column:1 / 3; } .tablero .mapa { grid-column:3 / 4; }
+  canvas.grafica-pared { width:100%; height:140px; display:block; margin-top:6px; }
+  @media (max-width:800px){ .tablero{ grid-template-columns:1fr; } .tablero .hist, .tablero .mapa{ grid-column:auto; } }
+  body.modo-pared .vis.movil label:has(#vistaAnalisis),
+  body.modo-pared #etiquetaAnalisis,
+  body.modo-pared .vm-etiqueta,
+  body.modo-pared .vm-botones [data-a="analisis"],
+  body.modo-pared .vm-botones [data-a="camara"],
+  body.modo-pared #btnCamara,
+  body.modo-pared #camaras { display:none !important; }
+  #calPared .cal-resumen { display:none; align-items:center; justify-content:space-between; gap:8px; font-size:14px; }
+  #calPared.plegada .cal-resumen { display:flex; }
+  #calPared.plegada > p, #calPared.plegada > .controles { display:none; }
+  /* En el celular el escenario deja de ser pantalla completa: el tablero cabe debajo del video. */
+  body.vista-movil.modo-pared { overflow-x:hidden; overflow-y:auto; max-width:100vw; }
+  body.vista-movil.modo-pared .vm-botones { width:100%; grid-template-columns:repeat(4, minmax(0, 1fr)) !important; }
+  body.vista-movil.modo-pared .vm-botones > button,
+  body.vista-movil.modo-pared .vm-botones > .boton { min-width:0; }
+  body.vista-movil.modo-pared header { display:none; }
+  body.vista-movil.modo-pared section.caja > .controles,
+  body.vista-movil.modo-pared section.caja > .vis { display:none !important; }
+  body.vista-movil.modo-pared .escenario {
+    position:relative; inset:auto; z-index:1; height:auto; min-height:0; min-width:0; width:100%; order:-1;
+    padding:0 !important; margin:0 0 8px !important; background:#000;
+    display:grid; grid-template-rows:auto auto auto;
+  }
+  body.vista-movil.modo-pared .vm-capa { position:relative; inset:auto; display:contents; }
+  body.vista-movil.modo-pared .vm-sup { grid-row:1; position:relative; top:auto; background:#020617; min-width:0; }
+  body.vista-movil.modo-pared #lienzo {
+    grid-row:2; min-width:0; width:100% !important; max-width:100% !important; max-height:34vh; height:auto !important;
+  }
+  body.vista-movil.modo-pared .vm-inf { grid-row:3; position:relative; bottom:auto; background:#020617; min-width:0; }
+  body.vista-movil.modo-pared #calPared {
+    position:relative; top:auto; left:auto; right:auto; max-height:none; z-index:2; margin:8px; order:-2;
+  }
+  body.vista-movil.modo-pared .vm-sup, body.vista-movil.modo-pared .vm-inf,
+  body.vista-movil.modo-pared .vm-hoja, body.vista-movil.modo-pared .vm-aviso { left:0 !important; right:0 !important; }
 
   /* celular */
   @media (max-width:640px){
@@ -81,6 +132,7 @@
   #panelYouTube { border-top:1px solid var(--borde); margin-top:10px; padding-top:10px; }
   /* .controles es display:flex y, si no, tapa el atributo hidden */
   #panelYouTube [hidden] { display:none !important; }
+  body.modo-pared #panelYouTube { display:none !important; }
   #ytWebEnlace { flex:1 1 240px; min-width:0; background:#020617; color:var(--txt); border:1px solid #334155; border-radius:8px; padding:8px 10px; font-size:14px; }
   .yt-uso { background:#1e293b; border-radius:8px; padding:8px 10px; font-size:13px; margin:0 0 8px; line-height:1.45; }
   .yt-pasos { margin:6px 0 10px; padding-left:1.2rem; color:var(--suave); font-size:13px; line-height:1.45; }
@@ -91,6 +143,34 @@
   #ytWebSinSoporte { line-height:1.45; white-space:pre-wrap; }
   #ytWebFilaRecorte .fuente { flex:1 1 100%; margin:0; }
   @media (max-width:640px){ #panelYouTube .controles > * { flex-basis:100%; } }
+  button.btn-3d { font-weight: 700; }
+  body.visor-abierto { overflow: hidden; }
+  #visor3d { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: #2a2e33; color: #f8fafc; }
+  #visor3d .visor-barra { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+  #visor3d .visor-titulo { flex: 1; min-width: 0; font-size: 15px; }
+  #visor3d .visor-fase { display: block; color: #facc15; font-weight: 700; font-size: 13px; margin-top: 2px; }
+  #visor3d .visor-escena { position: relative; flex: 1; min-height: 220px; }
+  #visor3d canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  #visor3d .visor-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #cbd5e1; }
+  #visor3d .visor-msg[hidden] { display: none; }
+  #visor3d .visor-etiqs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  #visor3d .visor-etiqs svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #visor3d .etiq { position: absolute; left: 0; top: 0; font-size: 13px; font-weight: 750; line-height: 1.25; padding: 4px 8px; border-radius: 8px; background: rgba(15, 18, 22, .84); max-width: 168px; }
+  #visor3d .etiq.ok { color: #4ade80; } #visor3d .etiq.no { color: #fbbf24; }
+  #visor3d .visor-etiqs line { stroke-width: 1.5; }
+  #visor3d .visor-etiqs line.ok { stroke: #4ade80; } #visor3d .visor-etiqs line.no { stroke: #fbbf24; }
+  #visor3d .visor-marcas { display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px 2px; }
+  #visor3d .chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; border-radius: 999px; padding: 4px 8px; font-size: 12px; background: #1c2128; }
+  #visor3d .chip i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+  #visor3d .chip.ok { color: #4ade80; } #visor3d .chip.no { color: #fbbf24; }
+  #visor3d .visor-controles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 10px; }
+  #visor3d .visor-controles label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+  #visor3d .visor-cuadro { color: #94a3b8; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #visor3d .visor-nota { margin: 0; padding: 2px 10px 10px; color: #94a3b8; font-size: 11px; line-height: 1.35; }
+  @media (max-width: 640px) {
+    #visor3d .visor-nota { font-size: 10px; }
+    #visor3d .etiq { font-size: 12px; max-width: 148px; }
+  }
   @media (max-width:640px){
     main > section.caja:first-child{ display:flex; flex-direction:column; }
     main > section.caja:first-child > .escenario, main > section.caja:first-child > #contadores, main > section.caja:first-child > .vis{ order:-1; margin-bottom:8px; }
@@ -106,11 +186,13 @@
 <main>
   <section class="caja">
     <div class="controles">
+      <select id="modoApp" title="Qué quieres analizar"><option value="golpes">Modo: golpes</option><option value="pared">Modo: práctica contra la pared</option></select>
       <button class="principal" id="btnCamara">📷 Usar cámara</button>
       <select id="camaras" title="Cámara"></select>
       <label class="boton" for="archivo">🎬 Analizar video</label><input type="file" id="archivo" accept="video/*">
       <button id="btnGrabar" disabled title="Graba la cámara (o el análisis con dibujo) y guarda el video">⏺ Grabar</button>
       <button id="btnDemo" title="Video de ejemplo de Coldeportes (CC BY-SA 2.5 CO)">▶ Demo</button>
+      <button id="btnEjemplo3d" type="button" title="Maniquí 3D de un golpe sintético, sin video">🧊 Ver golpe de ejemplo</button>
       <button id="btnPausa">⏯</button>
       <label style="font-size:13px" title="Procesa todos los cuadros del video: más preciso en computadores lentos"><input type="checkbox" id="cuadroACuadro"> cuadro a cuadro</label>
       <select id="fpsVideo" title="Cuadros por segundo del video (para cuadro a cuadro)"><option value="30" selected>30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="240">240 fps</option></select>
@@ -163,6 +245,19 @@
         <button type="button" id="ytWebRecortar">✂ Descargar recorte</button>
         <p class="fuente">El recorte se vuelve a grabar a tiempo real: 30 s de clip tardan unos 30 s. «Descargar clip» baja la grabación entera.</p>
       </div>
+    </div>
+    <div id="calPared" class="cal-pared" hidden>
+      <div class="cal-resumen"><span id="resumenPared">Pared</span><button type="button" id="btnEditarPared">Cambiar</button></div>
+      <p>Analiza un video ya grabado, cuadro a cuadro. La cámara en vivo no está en este modo. Escribe a cuántos metros está el jugador de la pared, marca las 4 esquinas (arriba izquierda, arriba derecha, abajo derecha, abajo izquierda) y elige los fps del video. La velocidad que sale es una <b>estimación de la cámara</b>, no un radar.</p>
+      <div class="controles">
+        <label>Distancia a la pared (m) <input id="distanciaPared" type="number" min="1" max="30" step="0.1" value="6"></label>
+        <button type="button" id="btnMarcarPared">Marcar las 4 esquinas</button>
+        <button type="button" id="btnBorrarEsquinas">Borrar marcas</button>
+        <button type="button" class="principal" id="btnAnalizarPared" disabled>Analizar</button>
+        <button type="button" id="btnEjemploPared" title="Clip sintético, sin personas, para probar el tablero">▶ Video de ejemplo</button>
+        <button type="button" id="btnGuiaPared">Cómo grabar</button>
+      </div>
+      <p id="avisoPared">Sube un video con «Analizar video» o abre el ejemplo.</p>
     </div>
     <div class="escenario"><canvas id="lienzo" width="1280" height="720"></canvas><div id="destello"></div></div>
     <video id="video" playsinline muted></video>
@@ -272,11 +367,22 @@
       <li><b>Mano:</b> elige Diestro o Zurdo arriba antes de empezar.</li>
       <li><b>Golpe:</b> deja "Golpe: automático" o elige el golpe que vas a practicar (así no se confunde). Para saque y remate deja espacio arriba de la cabeza en la imagen.</li>
       <li><b>Prueba:</b> haz 3 o 4 golpes de sombra (sin bola). Si no se cuentan, baja el "umbral de velocidad" en Ajustes; si cuenta movimientos que no son golpes, súbelo.</li>
+      <li><b>Vista 3D:</b> en cada golpe, «Ver en 3D» reproduce tu swing con un maniquí (cámara lenta, se congela en el impacto y en la terminación). «Ver golpe de ejemplo» lo abre sin video. La profundidad de una sola cámara es aproximada y las marcas son heurísticas.</li>
       <li><b>Celular:</b> graba el video con el celular de lado (mejor a 60 fps) y ábrelo aquí con "Analizar video".</li>
     </ol>
   </div>
+  <h3>Práctica contra la pared</h3>
+    <ol>
+      <li><b>Cámara fija:</b> apóyala y no la muevas. Sin paneo ni zoom mientras pegas.</li>
+      <li><b>Encadre:</b> al lado del jugador o un poco detrás, de forma que se vean el cuerpo entero y toda la pared. Horizontal (apaisado).</li>
+      <li><b>Velocidad:</b> graba a 60 cuadros por segundo o más. A 30 también se puede analizar, pero la velocidad estimada queda más gruesa. En la app elige esos mismos fps.</li>
+      <li><b>Distancia:</b> mide con un metro (o con pasos que ya hayas medido) cuántos metros hay del jugador a la pared y escríbelos antes de analizar.</li>
+      <li><b>Pelota:</b> amarilla. Evita ropa del mismo amarillo y dibujos amarillos fijos en la pared: la app intenta ignorarlos, pero un logo quieto se parece a una pelota.</li>
+      <li><b>Luz:</b> pareja, sin el sol o un bombillo detrás del jugador. Marca en la imagen las 4 esquinas de la zona de la pared donde pega la pelota.</li>
+    </ol>
+  <p class="fuente">La derecha y el revés se deciden por el lado de la pelota respecto a los hombros, según si eres diestro o zurdo y si la cámara te ve de espaldas o de frente. En una toma de lado puro ese dato no es fiable. La velocidad usa la distancia que mediste y el tiempo entre el golpe y la pared: es una estimación de una sola cámara.</p>
 </section>
-<footer>Datos y video se procesan solo en tu equipo; nada se sube a internet (la página y los modelos se descargan una vez y quedan guardados en el navegador). Video demo: “EVD-tenis-003”, Coldeportes, CC BY-SA 2.5 CO, Wikimedia Commons. Código y licencias: README.md.</footer>
+<footer>Datos y video se procesan solo en tu equipo; nada se sube a internet (la página y los modelos se descargan una vez y quedan guardados en el navegador). Video demo: “EVD-tenis-003”, Coldeportes, CC BY-SA 2.5 CO, Wikimedia Commons. Vista 3D: Three.js (MIT). Código y licencias: README.md.</footer>
 <script src="tenis.bundle.js"></script>
 </body>
 </html>
